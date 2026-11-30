@@ -486,8 +486,12 @@ func tick() {
   if result!=nil {
    heartbeatFailures++
    // Never claim an attempted but failed heartbeat was accepted.
-   connectionLog("Heartbeat delivery failed; retry scheduled")
-   setText(statusText,fmt.Sprintf("HRMS heartbeat not accepted (attempt %d). Retrying.\r\nLast accepted: %s",heartbeatFailures,formatHeartbeatTime(lastBeatSuccess)))
+   diagnostic:="connection error"
+   if strings.HasPrefix(result.Error(),"HRMS heartbeat returned HTTP ") {
+    diagnostic=result.Error()
+   }
+   connectionLog("Heartbeat delivery failed: "+diagnostic+"; retry scheduled")
+   setText(statusText,fmt.Sprintf("HRMS heartbeat failed: %s. Retrying (attempt %d).\r\nLast accepted: %s",diagnostic,heartbeatFailures,formatHeartbeatTime(lastBeatSuccess)))
    updateTrayTip("JellyGit Activity Companion - Reconnecting")
   } else {
    if heartbeatFailures>0 {connectionLog("Heartbeat delivery recovered")}
