@@ -1,6 +1,6 @@
 //go:build windows
 
-// JellyGit Activity Companion v0.6: automatic tray monitoring with reason-gated exit.
+// JellyGit Activity Companion v0.7: automatic tray monitoring with reason-gated exit.
 // Records aggregate active/idle seconds and foreground application name, never keys/screens/URLs.
 package main
 
@@ -137,6 +137,10 @@ var appSecs = map[string]int64{}
 var currentDate = time.Now().Format("2006-01-02")
 var lastTick = time.Now()
 var lastBeat = time.Time{}
+var lastBeatSuccess = time.Time{}
+var heartbeatBusy bool
+var heartbeatFailures int
+var heartbeatResults = make(chan error, 1)
 
 const defaultAPIURL = "https://api-hrms.jellygit.com"
 
@@ -149,7 +153,12 @@ var lastStatusAssigned bool
 
 var icon notifyIcon
 var client = &http.Client{Timeout: 6 * time.Second}
-var assignmentResult = make(chan bool, 1)
+type assignmentCheck struct {
+ assigned bool
+ confirmed bool
+ problem string
+}
+var assignmentResult = make(chan assignmentCheck, 1)
 var assignmentPolling bool
 var lastAssignmentCheck time.Time
 
@@ -257,34 +266,35 @@ func registerAsync() {
 	}
 }
 func checkAssignmentAsync() {
-	req, err := http.NewRequest("GET", strings.TrimRight(cfg.APIURL, "/")+"/activity-agent/status", nil)
-	if err != nil {
-		select {
-		case assignmentResult <- false:
-		default:
-		}
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+cfg.DeviceToken)
-	resp, err := client.Do(req)
-	approved := false
-	if err == nil {
-		var result struct {
-			Assigned bool `json:"assigned"`
-		}
-		if resp.StatusCode == 200 {
-			_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&result)
-			approved = result.Assigned
-		}
-		resp.Body.Close()
-	}
-	select {
-	case assignmentResult <- approved:
-	default:
-	}
+ check := assignmentCheck{}
+ req, err := http.NewRequest("GET", strings.TrimRight(cfg.APIURL, "/")+"/activity-agent/status", nil)
+ if err == nil {
+  req.Header.Set("Authorization", "Bearer "+cfg.DeviceToken)
+  resp, requestErr := client.Do(req)
+  if requestErr != nil {
+   check.problem = "HRMS assignment service unreachable"
+  } else {
+   if resp.StatusCode == 200 {
+    var result struct { Assigned bool `json:"assigned"` }
+    if decodeErr:=json.NewDecoder(io.LimitReader(resp.Body,4096)).Decode(&result);decodeErr==nil {
+     check.confirmed=true
+     check.assigned=result.Assigned
+    } else { check.problem="Invalid assignment response" }
+   } else if resp.StatusCode==401 || resp.StatusCode==403 {
+    check.confirmed=true
+    check.problem=fmt.Sprintf("Assignment rejected (HTTP %d)",resp.StatusCode)
+   } else {check.problem=fmt.Sprintf("Assignment service HTTP %d",resp.StatusCode)}
+   io.Copy(io.Discard,io.LimitReader(resp.Body,1024))
+   resp.Body.Close()
+  }
+ } else {check.problem="Unable to build assignment request"}
+ select {case assignmentResult<-check:default:}
 }
 func sendBeat(state, reason string) error {
-	b, _ := json.Marshal(payload{State: state, ActiveSeconds: activeSecs, IdleSeconds: idleSecs, ExitReason: reason, Apps: copyAppSecs()})
+ return sendBeatPayload(payload{State:state,ActiveSeconds:activeSecs,IdleSeconds:idleSecs,ExitReason:reason,Apps:copyAppSecs()})
+}
+func sendBeatPayload(data payload) error {
+ b, _ := json.Marshal(data)
 	url := strings.TrimRight(cfg.APIURL, "/") + "/activity-agent/heartbeat"
 	req, err := http.NewRequest("POST", url, bytes.NewReader(b))
 	if err != nil {
@@ -302,6 +312,23 @@ func sendBeat(state, reason string) error {
 		return fmt.Errorf("HRMS heartbeat returned HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+// Connection diagnostics exclude tokens, app names, and employee identifiers.
+func connectionLog(message string) {
+ dir:=dataDir()
+ if os.MkdirAll(dir,0700)!=nil{return}
+ path:=filepath.Join(dir,"connection.log")
+ if info,err:=os.Stat(path);err==nil&&info.Size()>64*1024 {
+  _=os.Rename(path,filepath.Join(dir,"connection.previous.log"))
+ }
+ out,err:=os.OpenFile(path,os.O_APPEND|os.O_CREATE|os.O_WRONLY,0600)
+ if err!=nil{return}
+ defer out.Close()
+ _,_=fmt.Fprintf(out,"%s %s\n",time.Now().Format(time.RFC3339),message)
+}
+func formatHeartbeatTime(t time.Time) string {
+ if t.IsZero(){return "not yet received"}
+ return t.Format("2006-01-02 15:04:05")
 }
 func copyAppSecs() map[string]int64 {
 	out := make(map[string]int64, len(appSecs))
@@ -397,23 +424,29 @@ func tick() {
 		return
 	}
 	select {
-	case assigned := <-assignmentResult:
-		assignmentPolling = false
-		if !assigned && active {
-			active = false
-			setText(statusText, "Monitoring paused. HRMS assignment unavailable or revoked.")
-			updateTrayTip("JellyGit Activity Companion - Not assigned")
-		}
-		if assigned && !active {
-			active = true
-			lastTick = now
-			lastBeat = time.Time{}
-			setText(statusText, "Assigned by HR. Activity reporting is now active.\r\nTracks aggregate active/idle time and foreground apps; no screenshots, typing or URLs.")
-			updateTrayTip("JellyGit Activity Companion - Monitoring")
-		}
-	default:
-	}
-	if !assignmentPolling && now.Sub(lastAssignmentCheck) >= 30*time.Second {
+	case check := <-assignmentResult:
+  assignmentPolling=false
+  if !check.confirmed {
+   // A temporary network/server failure cannot revoke a confirmed assignment.
+   connectionLog("Assignment check temporary failure: "+check.problem)
+  } else if !check.assigned {
+   if active {connectionLog("Monitoring paused: assignment no longer authorized")}
+   active=false
+   setText(statusText,"Monitoring paused. HRMS has not authorized this device.\r\n"+check.problem)
+   updateTrayTip("JellyGit Activity Companion - Not assigned")
+  } else if !active {
+   active=true
+   lastTick=now
+   lastBeat=time.Time{}
+   lastBeatSuccess=time.Time{}
+   heartbeatFailures=0
+   connectionLog("HR assignment confirmed; monitoring started")
+   setText(statusText,"Assigned by HR. Waiting for first accepted heartbeat.")
+   updateTrayTip("JellyGit Activity Companion - Monitoring")
+  }
+ default:
+ }
+ if !assignmentPolling && now.Sub(lastAssignmentCheck) >= 30*time.Second {
 		lastAssignmentCheck = now
 		assignmentPolling = true
 		go checkAssignmentAsync()
@@ -447,28 +480,35 @@ func tick() {
 			}
 		}
 	}
-	if active && time.Since(lastBeat) >= 30*time.Second {
-		lastBeat = now
-		// Copy counters into immutable payload before background I/O.
-		snapshot := payload{State: "monitoring", ActiveSeconds: activeSecs, IdleSeconds: idleSecs, Apps: copyAppSecs()}
-		go func(p payload) {
-			b, _ := json.Marshal(p)
-			req, err := http.NewRequest("POST", strings.TrimRight(cfg.APIURL, "/")+"/activity-agent/heartbeat", bytes.NewReader(b))
-			if err != nil {
-				return
-			}
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Authorization", "Bearer "+cfg.DeviceToken)
-			resp, err := client.Do(req)
-			if err == nil {
-				io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-				resp.Body.Close()
-			}
-		}(snapshot)
-	}
-	if active {
-		setText(statusText, "Monitoring active. Running in the Windows notification area.\r\nTracks active/idle time and foreground applications; no screenshots, typing, or URLs.")
-	}
+	select {
+ case result:=<-heartbeatResults:
+  heartbeatBusy=false
+  if result!=nil {
+   heartbeatFailures++
+   // Never claim an attempted but failed heartbeat was accepted.
+   connectionLog("Heartbeat delivery failed; retry scheduled")
+   setText(statusText,fmt.Sprintf("HRMS heartbeat not accepted (attempt %d). Retrying.\r\nLast accepted: %s",heartbeatFailures,formatHeartbeatTime(lastBeatSuccess)))
+   updateTrayTip("JellyGit Activity Companion - Reconnecting")
+  } else {
+   if heartbeatFailures>0 {connectionLog("Heartbeat delivery recovered")}
+   heartbeatFailures=0
+   lastBeatSuccess=now
+   setText(statusText,"Monitoring active. Last accepted heartbeat: "+formatHeartbeatTime(lastBeatSuccess))
+   updateTrayTip("JellyGit Activity Companion - Monitoring")
+  }
+ default:
+ }
+ interval:=30*time.Second
+ if heartbeatFailures>0{interval=10*time.Second}
+ if active && !heartbeatBusy && time.Since(lastBeat)>=interval {
+  lastBeat=now
+  heartbeatBusy=true
+  snapshot:=payload{State:"monitoring",ActiveSeconds:activeSecs,IdleSeconds:idleSecs,Apps:copyAppSecs()}
+  go func(p payload){
+   err:=sendBeatPayload(p)
+   select {case heartbeatResults<-err:default:}
+  }(snapshot)
+ }
 }
 func stopWithReason() {
 	reason := strings.TrimSpace(getText(reasonEdit))
@@ -573,7 +613,7 @@ func main() {
 	if atom == 0 {
 		panic(e)
 	}
-	win, _, e := procCreateWindowEx.Call(0, cls.ClassName, ptr("JellyGit Activity Companion v0.6"), wsOverlappedWindow, 300, 150, 590, 420, 0, 0, instance, 0)
+	win, _, e := procCreateWindowEx.Call(0, cls.ClassName, ptr("JellyGit Activity Companion v0.7"), wsOverlappedWindow, 300, 150, 590, 420, 0, 0, instance, 0)
 	if win == 0 {
 		panic(e)
 	}
