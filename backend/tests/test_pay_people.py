@@ -28,12 +28,21 @@ def create(c,email,name,role,manager):
     assert r.status_code==201,r.text
     return r.json()["id"]
 
-def seed(c):
+def seed(c, full_month=False):
     login(c)
     admin=c.get("/me").json()["id"]
     hr=create(c,"payroll.hr.qa@example.org","Payroll HR","hr",admin)
     one=create(c,"payroll.person.qa@example.org","Payroll Person","employee",hr)
     other=create(c,"payroll.other.qa@example.org","Other Payroll","employee",hr)
+    if full_month:
+        # This fixture models a regular full service month, not a one-day hire.
+        # A month-end hire has prorated gross but normal deductions, potentially
+        # triggering the correct negative-net-payroll guard.
+        with SessionLocal() as db:
+            month_start=date(today.year,today.month,1)
+            for employee_id in (hr,one,other):
+                db.get(Employee,employee_id).joining_date=month_start
+            db.commit()
     return admin,hr,one,other
 
 def approved_compensation(kind,payload):
@@ -88,7 +97,7 @@ def configure(c,person):
 
 def test_salary_and_pdf_privacy_and_payroll_approval():
     with TestClient(app) as c:
-        admin,hr,one,other=seed(c)
+        admin,hr,one,other=seed(c,full_month=True)
         period=today.strftime("%Y-%m")
         # Every eligible employee has reviewed salary + tax configuration.
         staff=c.get("/employees").json()
