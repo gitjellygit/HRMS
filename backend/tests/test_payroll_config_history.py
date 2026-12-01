@@ -9,7 +9,7 @@ from test_pay_people import seed, configure, ORIGIN, approved_compensation
 
 def test_future_salary_and_statutory_rates_do_not_change_current_month():
     with TestClient(app) as client:
-        _,_,person,_=seed(client)
+        _,_,person,_=seed(client,full_month=True)
         configure(client,person)
         period=date.today().strftime("%Y-%m")
         with SessionLocal() as db:

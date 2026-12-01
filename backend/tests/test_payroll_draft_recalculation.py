@@ -8,7 +8,7 @@ from test_pay_people import seed, configure, ORIGIN
 
 def test_missing_salary_does_not_block_draft_and_can_be_recalculated():
     with TestClient(app) as client:
-        admin,hr,person,other=seed(client)
+        admin,hr,person,other=seed(client,full_month=True)
         period=date.today().strftime("%Y-%m")
         # No employee has a salary structure yet: create an exception-marked draft,
         # never an apparently payable zero-salary payroll.
@@ -43,3 +43,31 @@ def test_missing_salary_does_not_block_draft_and_can_be_recalculated():
                    if line["employee_id"]!=person)
         assert client.post(f"/payroll/runs/{run_id}/recalculate",headers=ORIGIN).status_code==200
         assert after["status"]=="draft"
+
+
+
+def test_short_service_month_rejects_deductions_greater_than_prorated_gross():
+    """Month-end onboarding must never generate a negative payable net."""
+    from app.main import SessionLocal, Employee
+    from app.payroll import calculate_or_exception, ym_bounds
+    from test_pay_people import approved_compensation
+    with TestClient(app) as client:
+        _,_,person,_=seed(client)
+        # Keep a monthly gross low enough that any month-end single-day
+        # salary is smaller than statutory deductions.
+        configure(client,person)
+        new_salary=approved_compensation("salary_structure",{
+            "employee_id":person,"basic":"10000","hra":"0",
+            "allowances":"0","other_deductions":"0",
+            "effective_from":date(date.today().year,1,1).isoformat()})
+        assert new_salary.status_code==200,new_salary.text
+        period=date.today().strftime("%Y-%m")
+        _,last_day=ym_bounds(period)
+        with SessionLocal() as db:
+            employee=db.get(Employee,person)
+            employee.joining_date=last_day
+            db.commit()
+            result=calculate_or_exception(db,employee,period)
+        assert result["exceptions"]=="Payroll setup: Deductions exceed gross salary"
+        assert Decimal(str(result["gross"]))==0
+        assert Decimal(str(result["net"]))==0

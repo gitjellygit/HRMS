@@ -65,7 +65,7 @@ def test_accountant_can_set_percentage_or_fixed_recipient_rate_and_tax():
 
 def test_hr_salary_components_adjust_payroll_and_employee_cannot_edit():
     with TestClient(app) as c:
-        admin,hr,one,other=seed(c)
+        admin,hr,one,other=seed(c,full_month=True)
         configure(c,one)
         effective=date(date.today().year,1,1).isoformat()
         first=approved_compensation("salary_component",{
