@@ -987,3 +987,39 @@ app.include_router(exit_workflow_router)
 
 from .activity_agent import router as activity_agent_router  # noqa: E402
 app.include_router(activity_agent_router)
+
+from .activity_screenshots import router as activity_screenshots_router  # noqa: E402
+app.include_router(activity_screenshots_router)
+
+# Retention runs in the API container, which owns the encrypted uploads volume.
+# It does not depend on the email worker or HR opening the monitoring page.
+_screenshot_cleanup_task = None
+
+def _cleanup_screenshots_once():
+    from .activity_screenshots import cleanup_expired
+    with SessionLocal() as session:
+        return cleanup_expired(session)
+
+async def _screenshot_cleanup_loop():
+    while True:
+        try:
+            await asyncio.to_thread(_cleanup_screenshots_once)
+        except Exception:
+            logging.getLogger(__name__).exception("Screenshot retention cleanup failed")
+        await asyncio.sleep(3600)
+
+@app.on_event("startup")
+async def start_screenshot_cleanup():
+    global _screenshot_cleanup_task
+    _screenshot_cleanup_task=asyncio.create_task(_screenshot_cleanup_loop())
+
+@app.on_event("shutdown")
+async def stop_screenshot_cleanup():
+    global _screenshot_cleanup_task
+    if _screenshot_cleanup_task:
+        _screenshot_cleanup_task.cancel()
+        try:
+            await _screenshot_cleanup_task
+        except asyncio.CancelledError:
+            pass
+        _screenshot_cleanup_task=None

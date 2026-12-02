@@ -24,3 +24,4 @@
 # The first automatically applied migration on upgraded installations:
 20261119_leave_probation_months.sql
 20261119_pending_activity_devices.sql
+20261202_activity_screenshots.sql
