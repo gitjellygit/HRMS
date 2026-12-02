@@ -14,16 +14,10 @@ logging.basicConfig(level=logging.INFO)
 logger=logging.getLogger(__name__)
 
 def once():
-    # Retention continues even if email delivery fails in this iteration.
-    try:
-        with SessionLocal() as db:
-            result=deliver_queued_emails(db,limit=50)
-        logger.info("Leave email outbox: %s",json.dumps(result))
-        return result
-    finally:
-        from .activity_screenshots import cleanup_expired
-        with SessionLocal() as db:
-            cleanup_expired(db)
+    with SessionLocal() as db:
+        result=deliver_queued_emails(db,limit=50)
+    logger.info("Leave email outbox: %s",json.dumps(result))
+    return result
 
 def main():
     if "--loop" in sys.argv:

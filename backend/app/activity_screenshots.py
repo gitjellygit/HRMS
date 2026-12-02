@@ -74,7 +74,7 @@ def allowed(device,db):
 def cleanup_expired(db:Session):
     """Worker-owned deletion, plus listing/upload fallback for timely expiry."""
     expired=db.scalars(select(ActivityScreenshot).where(
-        ActivityScreenshot.expires_at<=utcnow()).limit(250)).all()
+        ActivityScreenshot.expires_at<=utcnow()).limit(250).with_for_update(skip_locked=True)).all()
     for row in expired:
         (UPLOAD_DIR/"activity-screenshots"/Path(row.storage_key).name).unlink(missing_ok=True)
         db.delete(row)
