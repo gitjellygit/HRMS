@@ -1,12 +1,15 @@
 //go:build windows
 
-// JellyGit Activity Companion v0.7: automatic tray monitoring with reason-gated exit.
-// Records aggregate active/idle seconds and foreground application name, never keys/screens/URLs.
+// JellyGit Activity Companion v0.8: automatic tray monitoring with reason-gated exit.
+// Foreground-app tracking and optional, explicitly acknowledged work-screen captures.
 package main
 
 import (
 	"bytes"
 	"encoding/json"
+ "image"
+ "image/jpeg"
+ "mime/multipart"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +46,19 @@ var (
 	procMessageBox                = user32.NewProc("MessageBoxW")
 	procLoadIcon                  = user32.NewProc("LoadIconW")
 	procGetModuleHandle           = kernel32.NewProc("GetModuleHandleW")
+ procPostMessage               = user32.NewProc("PostMessageW")
+ procEnableWindow              = user32.NewProc("EnableWindow")
+ procGetSystemMetrics          = user32.NewProc("GetSystemMetrics")
+ procGetDC                     = user32.NewProc("GetDC")
+ procReleaseDC                 = user32.NewProc("ReleaseDC")
+ gdi32 = syscall.NewLazyDLL("gdi32.dll")
+ procCreateCompatibleDC = gdi32.NewProc("CreateCompatibleDC")
+ procDeleteDC = gdi32.NewProc("DeleteDC")
+ procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
+ procSelectObject = gdi32.NewProc("SelectObject")
+ procDeleteObject = gdi32.NewProc("DeleteObject")
+ procBitBlt = gdi32.NewProc("BitBlt")
+ procGetDIBits = gdi32.NewProc("GetDIBits")
 	procGetTickCount              = kernel32.NewProc("GetTickCount")
 	procOpenProcess               = kernel32.NewProc("OpenProcess")
 	procQueryFullProcessImageName = kernel32.NewProc("QueryFullProcessImageNameW")
@@ -58,6 +74,7 @@ const (
 	wmTimer             = 0x0113
 	wmClose             = 0x0010
 	wmTray              = 0x8001
+ wmExitComplete      = 0x8002
 	wmLButtonUp         = 0x0202
 	wmRButtonUp         = 0x0205
 	wsOverlappedWindow  = 0x00CF0000
@@ -68,6 +85,8 @@ const (
 	btnExit             = 1002
 	btnConfirm          = 1003
 	btnCancel           = 1004
+ btnScreenConsent   = 1005
+ btnScreenDecline   = 1006
 	swHide              = 0
 	swShow              = 5
 	nifMessage          = 1
@@ -131,7 +150,16 @@ type payload struct {
 }
 
 var hwnd, statusText, reasonText, reasonEdit, confirmButton, cancelButton, exitButton uintptr
+var screenshotInfo, screenshotAgree, screenshotDecline uintptr
 var active, quitPrompt, exiting bool
+var exitSending bool
+var exitResult = make(chan error, 1)
+var screenshotPolicyResult = make(chan capturePolicy, 1)
+var screenshotConsentResult = make(chan error, 1)
+var screenshotUploadResult = make(chan error, 1)
+var screenshotPolicyBusy, screenshotConsentBusy, screenshotUploadBusy bool
+var screenshotAllowed, screenshotHRApproved, screenshotAcknowledged bool
+var lastScreenshotPolicyPoll, lastScreenshotAttempt time.Time
 var activeSecs, idleSecs int64
 var appSecs = map[string]int64{}
 var currentDate = time.Now().Format("2006-01-02")
@@ -374,6 +402,14 @@ func makeControl(class, title string, x, y, w, h int32, id int, style uint32) ui
 	return handle
 }
 func dialog(s string) { procMessageBox.Call(hwnd, ptr(s), ptr("JellyGit Activity Companion"), 0x40) }
+func configureScreenshotUI() {
+ show:=screenshotHRApproved && !screenshotAcknowledged
+ mode:=uintptr(swHide)
+ if show {mode=swShow}
+ for _,control:=range []uintptr{screenshotInfo,screenshotAgree,screenshotDecline}{
+  procShowWindow.Call(control,mode)
+ }
+}
 func configureExitUI(show bool) {
 	mode := swHide
 	if show {
@@ -400,6 +436,142 @@ func updateTrayTip(message string) {
 	copy(icon.Tip[:], syscall.StringToUTF16(message))
 	procShellNotifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&icon)))
 }
+
+type capturePolicy struct {
+ Enabled bool `json:"enabled"`
+ HREnabled bool `json:"hr_enabled"`
+ Acknowledged bool `json:"acknowledged"`
+ IntervalSeconds int `json:"interval_seconds"`
+}
+func readScreenshotPolicy() {
+ policy:=capturePolicy{}
+ req,err:=http.NewRequest("GET",defaultAPIURL+"/activity-agent/screenshot-policy",nil)
+ if err==nil {
+  req.Header.Set("Authorization","Bearer "+cfg.DeviceToken)
+  resp,requestErr:=client.Do(req)
+  if requestErr==nil {
+   if resp.StatusCode==200 {
+    _=json.NewDecoder(io.LimitReader(resp.Body,4096)).Decode(&policy)
+   }
+   resp.Body.Close()
+  }
+ }
+ select{case screenshotPolicyResult<-policy:default:}
+}
+func saveScreenshotConsent() {
+ req,err:=http.NewRequest("POST",defaultAPIURL+"/activity-agent/screenshot-consent",strings.NewReader(`{"acknowledged":true}`))
+ if err==nil {
+  req.Header.Set("Authorization","Bearer "+cfg.DeviceToken)
+  req.Header.Set("Content-Type","application/json")
+  resp,requestErr:=client.Do(req)
+  err=requestErr
+  if err==nil{
+   if resp.StatusCode!=200 {err=fmt.Errorf("Screenshot acknowledgement HTTP %d",resp.StatusCode)}
+   io.Copy(io.Discard,io.LimitReader(resp.Body,2048))
+   resp.Body.Close()
+  }
+ }
+ select{case screenshotConsentResult<-err:default:}
+}
+type bitmapHeader struct{
+ Size uint32
+ Width int32
+ Height int32
+ Planes uint16
+ BitCount uint16
+ Compression uint32
+ SizeImage uint32
+ XPelsPerMeter int32
+ YPelsPerMeter int32
+ ClrUsed uint32
+ ClrImportant uint32
+}
+type bitmapInfo struct {
+ Header bitmapHeader
+ Colors [1]uint32
+}
+func captureWorkScreen() ([]byte,error) {
+ width,_,_:=procGetSystemMetrics.Call(0)
+ height,_,_:=procGetSystemMetrics.Call(1)
+ if width==0||height==0||width>8192||height>8192 {return nil,errors.New("Screen size unavailable")}
+ w,h:=int(width),int(height)
+ desktop,_,_:=procGetDC.Call(0)
+ if desktop==0 {return nil,errors.New("Windows desktop unavailable")}
+ defer procReleaseDC.Call(0,desktop)
+ mem,_,_:=procCreateCompatibleDC.Call(desktop)
+ if mem==0{return nil,errors.New("Cannot create capture DC")}
+ defer procDeleteDC.Call(mem)
+ bmp,_,_:=procCreateCompatibleBitmap.Call(desktop,width,height)
+ if bmp==0{return nil,errors.New("Cannot allocate capture bitmap")}
+ defer procDeleteObject.Call(bmp)
+ old,_,_:=procSelectObject.Call(mem,bmp)
+ if old==0{return nil,errors.New("Cannot select capture bitmap")}
+ defer procSelectObject.Call(mem,old)
+ ok,_,_:=procBitBlt.Call(mem,0,0,width,height,desktop,0,0,0x00CC0020)
+ if ok==0{return nil,errors.New("Windows screen capture failed")}
+ info:=bitmapInfo{Header:bitmapHeader{Size:40,Width:int32(w),Height:-int32(h),Planes:1,BitCount:32}}
+ pixels:=make([]byte,w*h*4)
+ if count,_,_:=procGetDIBits.Call(mem,bmp,0,height,uintptr(unsafe.Pointer(&pixels[0])),uintptr(unsafe.Pointer(&info)),0);count==0{
+  return nil,errors.New("Windows pixel read failed")
+ }
+ targetW,targetH:=w,h
+ if targetW>1280 {
+  targetH=targetH*1280/targetW
+  targetW=1280
+ }
+ if targetH>720 {
+  targetW=targetW*720/targetH
+  targetH=720
+ }
+ if targetW<100||targetH<100{return nil,errors.New("Screen too small")}
+ output:=image.NewRGBA(image.Rect(0,0,targetW,targetH))
+ for y:=0;y<targetH;y++ {
+  sy:=y*h/targetH
+  for x:=0;x<targetW;x++ {
+   sx:=x*w/targetW
+   source:=(sy*w+sx)*4
+   dest:=y*output.Stride+x*4
+   output.Pix[dest]=pixels[source+2]
+   output.Pix[dest+1]=pixels[source+1]
+   output.Pix[dest+2]=pixels[source]
+   output.Pix[dest+3]=255
+  }
+ }
+ var buf bytes.Buffer
+ if err:=jpeg.Encode(&buf,output,&jpeg.Options{Quality:55});err!=nil{return nil,err}
+ if buf.Len()>1024*1024{return nil,errors.New("Screenshot exceeds configured upload limit")}
+ return buf.Bytes(),nil
+}
+func sendScreenshot() {
+ raw,err:=captureWorkScreen()
+ if err==nil{
+  var body bytes.Buffer
+  writer:=multipart.NewWriter(&body)
+  var part io.Writer
+  part,err=writer.CreateFormFile("image","work-screen.jpg")
+  if err==nil {
+   _,err=part.Write(raw)
+  }
+  if err==nil {err=writer.Close()}
+  if err==nil{
+   var req *http.Request
+   req,err=http.NewRequest("POST",defaultAPIURL+"/activity-agent/screenshots",&body)
+   if err==nil{
+    req.Header.Set("Authorization","Bearer "+cfg.DeviceToken)
+    req.Header.Set("Content-Type",writer.FormDataContentType())
+    resp,requestErr:=client.Do(req)
+    err=requestErr
+    if err==nil {
+     if resp.StatusCode!=201 {err=fmt.Errorf("Screenshot upload HTTP %d",resp.StatusCode)}
+     io.Copy(io.Discard,io.LimitReader(resp.Body,1024))
+     resp.Body.Close()
+    }
+   }
+  }
+ }
+ select{case screenshotUploadResult<-err:default:}
+}
+
 func tick() {
 	now := time.Now()
 	if !registrationReady {
@@ -452,8 +624,9 @@ func tick() {
 		go checkAssignmentAsync()
 	}
 	if !active {
-		return
-	}
+        screenshotAllowed=false
+        return
+    }
 	if now.Format("2006-01-02") != currentDate {
 		currentDate = now.Format("2006-01-02")
 		activeSecs = 0
@@ -513,39 +686,93 @@ func tick() {
    select {case heartbeatResults<-err:default:}
   }(snapshot)
  }
+ // Policy is server-controlled and never automatically enrolls screenshots.
+ select {
+ case policy:=<-screenshotPolicyResult:
+  screenshotPolicyBusy=false
+  screenshotHRApproved=policy.HREnabled
+  screenshotAcknowledged=policy.Acknowledged
+  screenshotAllowed=policy.Enabled
+  configureScreenshotUI()
+  if screenshotHRApproved && !screenshotAcknowledged {
+   updateTrayTip("JellyGit Work Connect - screenshot notice requires review")
+  }
+ default:
+ }
+ if !screenshotPolicyBusy && now.Sub(lastScreenshotPolicyPoll)>=30*time.Second {
+  screenshotPolicyBusy=true
+  lastScreenshotPolicyPoll=now
+  go readScreenshotPolicy()
+ }
+ select {
+ case err:=<-screenshotConsentResult:
+  screenshotConsentBusy=false
+  if err==nil{
+   screenshotAcknowledged=true
+   screenshotAllowed=true
+   configureScreenshotUI()
+   connectionLog("Screenshot policy acknowledged")
+   updateTrayTip("JellyGit Work Connect - screenshot capture enabled")
+  } else {
+   connectionLog("Screenshot acknowledgement failed")
+   setText(statusText,"Screenshot acknowledgement failed. Retry from the status window.")
+  }
+ default:
+ }
+ select {
+ case err:=<-screenshotUploadResult:
+  screenshotUploadBusy=false
+  if err!=nil {connectionLog("Screenshot reporting unsuccessful; will retry later")}
+  if err==nil {connectionLog("Screenshot upload confirmed")}
+ default:
+ }
+ if screenshotAllowed && !screenshotUploadBusy && now.Sub(lastScreenshotAttempt)>=5*time.Minute &&
+    idleDuration()<5*time.Minute && foregroundApp()!="unknown" {
+  screenshotUploadBusy=true
+  lastScreenshotAttempt=now
+  go sendScreenshot()
+ }
 }
 func stopWithReason() {
-	reason := strings.TrimSpace(getText(reasonEdit))
-	if len([]rune(reason)) < 10 {
-		dialog("Provide a reason of at least 10 characters before exiting.")
-		return
-	}
-	// Stop collection immediately, before attempting to transmit status.
-	wasMonitoring := active
-	active = false
-	if wasMonitoring {
-		if err := sendBeat("stopped", reason); err != nil {
-			// Offline state will be inferred by the HRMS heartbeat timeout.
-			_ = os.MkdirAll(dataDir(), 0700)
-			_ = os.WriteFile(filepath.Join(dataDir(), "last-exit-reason.txt"), []byte(time.Now().Format(time.RFC3339)+"\n"+reason+"\n"), 0600)
-			dialog("Monitoring has stopped. HRMS could not be contacted; the dashboard will show Offline after heartbeat timeout.\n" + err.Error())
-		}
-	}
-	exiting = true
-	procDestroyWindow.Call(hwnd)
+ if exitSending{return}
+ reason:=strings.TrimSpace(getText(reasonEdit))
+ if len([]rune(reason))<10{
+  dialog("Please enter at least 10 characters to explain why you are closing the agent.")
+  return
+ }
+ exitSending=true
+ active=false
+ screenshotAllowed=false
+ // Work and UI remain separate: no HTTP request on the Win32 message thread.
+ // Persist the exit explanation before attempting to contact HRMS.
+ _=os.MkdirAll(dataDir(),0700)
+ _=os.WriteFile(filepath.Join(dataDir(),"last-exit-reason.txt"),
+  []byte(time.Now().Format(time.RFC3339)+"\n"+reason+"\n"),0600)
+ setText(statusText,"Closing monitoring and notifying HRMS…")
+ procEnableWindow.Call(confirmButton,0)
+ go func(){
+  err:=sendBeat("stopped",reason)
+  select{case exitResult<-err:default:}
+  procPostMessage.Call(hwnd,wmExitComplete,0,0)
+ }()
 }
 func windowProc(h uintptr, message uint32, wp, lp uintptr) uintptr {
 	switch message {
 	case wmCreate:
 		hwnd = h
-		makeControl("STATIC", "JellyGit Activity Companion  |  Activity status", 18, 16, 560, 24, 0, 0)
+		makeControl("STATIC", "JellyGit Work Connect  |  Activity status", 18, 16, 560, 24, 0, 0)
 		statusText = makeControl("STATIC", "Initializing device connection...", 18, 50, 560, 65, 0, 0)
-		exitButton = makeControl("BUTTON", "Exit companion", 18, 125, 170, 40, btnExit, 0)
+		exitButton = makeControl("BUTTON", "Exit Work Connect", 18, 125, 170, 40, btnExit, 0)
+        screenshotInfo=makeControl("STATIC","Optional work-screen captures: HR requests an image every 5 minutes. Captures may contain sensitive data. Encrypted storage, 7-day retention. Agree only on an approved work device.",18,355,540,62,0,0)
+        screenshotAgree=makeControl("BUTTON","Allow work screenshots",18,419,220,32,btnScreenConsent,0)
+        screenshotDecline=makeControl("BUTTON","Not now",245,419,140,32,btnScreenDecline,0)
+        configureScreenshotUI()
 		reasonText = makeControl("STATIC", "Reason for exit (required, minimum 10 characters):", 18, 190, 540, 24, 0, 0)
 		reasonEdit = makeControl("EDIT", "", 18, 221, 535, 58, 0, wsBorder|esMultiline)
 		confirmButton = makeControl("BUTTON", "Confirm exit", 18, 300, 170, 38, btnConfirm, 0)
 		cancelButton = makeControl("BUTTON", "Cancel", 200, 300, 170, 38, btnCancel, 0)
 		configureExitUI(false)
+        configureScreenshotUI()
 		icon = notifyIcon{CbSize: uint32(unsafe.Sizeof(notifyIcon{})), Hwnd: hwnd, UID: 1, Flags: nifMessage | nifIcon | nifTip, CallbackMessage: wmTray}
 		icon.HIcon, _, _ = procLoadIcon.Call(0, 32512) // standard application icon
 		copy(icon.Tip[:], syscall.StringToUTF16("JellyGit Activity Companion - Monitoring"))
@@ -577,11 +804,32 @@ func windowProc(h uintptr, message uint32, wp, lp uintptr) uintptr {
 		case btnCancel:
 			configureExitUI(false)
 		case btnConfirm:
-			stopWithReason()
+            stopWithReason()
+        case btnScreenConsent:
+            if screenshotHRApproved && !screenshotAcknowledged && !screenshotConsentBusy {
+                screenshotConsentBusy=true
+                setText(statusText,"Saving screenshot acknowledgement…")
+                go saveScreenshotConsent()
+            }
+        case btnScreenDecline:
+            screenshotAllowed=false
+            screenshotHRApproved=false
+            configureScreenshotUI()
+            setText(statusText,"Screenshot acknowledgement deferred. No screenshots will be captured.")
 		}
 		return 0
-	case wmTimer:
-		tick()
+	case wmExitComplete:
+        select {
+        case err:=<-exitResult:
+            if err!=nil{connectionLog("Exit notice delivery failed; reason saved locally")}
+            if err==nil{connectionLog("Exit notice delivered")}
+        default:
+        }
+        exiting=true
+        procDestroyWindow.Call(hwnd)
+        return 0
+    case wmTimer:
+        tick()
 		return 0
 	case wmClose:
 		showWindow()
@@ -617,7 +865,7 @@ func main() {
 	if atom == 0 {
 		panic(e)
 	}
-	win, _, e := procCreateWindowEx.Call(0, cls.ClassName, ptr("JellyGit Activity Companion v0.7"), wsOverlappedWindow, 300, 150, 590, 420, 0, 0, instance, 0)
+	win, _, e := procCreateWindowEx.Call(0, cls.ClassName, ptr("JellyGit Work Connect v0.8"), wsOverlappedWindow, 300, 150, 590, 500, 0, 0, instance, 0)
 	if win == 0 {
 		panic(e)
 	}
