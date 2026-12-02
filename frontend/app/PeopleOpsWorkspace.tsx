@@ -15,7 +15,7 @@ type Area="offers"|"onboarding"|"announcements"|"helpdesk"|"exit"|"analytics"|"m
 const areas:[Area,string][]=[["offers","Offer letters"],["onboarding","Onboarding"],["announcements","Announcements"],["helpdesk","Helpdesk"],["exit","Exit management"],
  ["monitoring","Monitoring"],["analytics","Analytics"],["notifications","Notifications"],["audit","Audit & security"],["assets","Assets & clearances"]];
 const today=()=>new Date().toISOString().slice(0,10);
-export default function PeopleOpsWorkspace({api,user,initialTab="announcements"}:{api:string;user:{id:number;name:string;role:string};initialTab?:string}){
+export default function PeopleOpsWorkspace({api,user,initialTab="announcements",onTabChange}:{api:string;user:{id:number;name:string;role:string};initialTab?:string;onTabChange?:(tab:string)=>void}){
  const hr=["super_admin","admin","hr"].includes(user.role);
  const [tab,setTab]=useState<Area>("announcements");
  useEffect(()=>{
@@ -148,7 +148,7 @@ export default function PeopleOpsWorkspace({api,user,initialTab="announcements"}
  return <div className="ops-area">
   <p className="ops-intro">Employee lifecycle workflows, approvals, announcements and HR support. Confidential workflows are available only to the employee or authorized HR staff.</p>
   <div className="time-tabs" role="tablist">{areas.filter(([id])=>hr||!["analytics","monitoring","notifications","audit"].includes(id)).map(([id,label])=>
-   <button key={id} role="tab" aria-selected={tab===id} className={tab===id?"active":""} onClick={()=>{setTab(id);setError("");setInfo("");setDraft({})}}>{label}</button>)}</div>
+   <button key={id} role="tab" aria-selected={tab===id} className={tab===id?"active":""} onClick={()=>{setTab(id);onTabChange?.(id);setError("");setInfo("");setDraft({})}}>{label}</button>)}</div>
   {error&&<div role="alert" className="time-form-error">{error}</div>}
   {info&&<FeedbackMotion type={info.includes("accepted")?"congrats":"success"} compact message={info}/>}
   {busy&&<FeedbackMotion type="loading" compact message="Updating HRMS…"/>}
