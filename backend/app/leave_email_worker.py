@@ -17,6 +17,10 @@ def once():
     with SessionLocal() as db:
         result=deliver_queued_emails(db,limit=50)
     logger.info("Leave email outbox: %s",json.dumps(result))
+    # Keep screenshot retention bounded even when HR never visits the dashboard.
+    from .activity_screenshots import cleanup_expired
+    with SessionLocal() as db:
+        cleanup_expired(db)
     return result
 
 def main():

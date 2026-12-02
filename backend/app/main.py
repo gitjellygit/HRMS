@@ -987,3 +987,6 @@ app.include_router(exit_workflow_router)
 
 from .activity_agent import router as activity_agent_router  # noqa: E402
 app.include_router(activity_agent_router)
+
+from .activity_screenshots import router as activity_screenshots_router  # noqa: E402
+app.include_router(activity_screenshots_router)
