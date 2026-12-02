@@ -57,6 +57,7 @@ export default function Home() {
   const [section,setSection] = useState(()=>{
     if(typeof window==="undefined")return "dashboard";
     const saved=window.sessionStorage.getItem("jellygit-hrms-section");
+    if(saved==="employee-record")return window.sessionStorage.getItem("jellygit-hrms-employee-id") ? saved : "employees";
     return saved && sections.some(item=>item.id===saved) ? saved : "dashboard";
   });
   const [peopleDestination,setPeopleDestination]=useState(()=>{
@@ -70,7 +71,15 @@ export default function Home() {
       setPeopleDestination(destination.slice(7));setSection("people");
     }else setSection(destination);
   }
-  const [selectedEmployeeId,setSelectedEmployeeId] = useState<number|null>(null);
+  const [selectedEmployeeId,setSelectedEmployeeId] = useState<number|null>(()=>{
+    if(typeof window==="undefined")return null;
+    const saved=Number(window.sessionStorage.getItem("jellygit-hrms-employee-id"));
+    return Number.isSafeInteger(saved)&&saved>0?saved:null;
+  });
+  useEffect(()=>{
+    if(selectedEmployeeId)window.sessionStorage.setItem("jellygit-hrms-employee-id",String(selectedEmployeeId));
+    else window.sessionStorage.removeItem("jellygit-hrms-employee-id");
+  },[selectedEmployeeId]);
   const [rows,setRows] = useState<Entry[]>([]);
   const [employees,setEmployees] = useState<Employee[]>([]);
   const [stats,setStats] = useState<Entry>({});
@@ -165,7 +174,7 @@ export default function Home() {
   },[user]);
   useEffect(()=>{if(user&&!user.must_change_password&&!visible.some(item=>item.id===section)&&section!=="employee-record")setSection("dashboard")},[user,section]);
   useEffect(()=>{if(user&&!user.must_change_password&&!["organization","orgchart","profile","approvals","bulk","employee-record","hrdesk","leaves","projects","policies","performance","payroll","people","time","finance","governance","notifications"].includes(section))refresh(section);},[user,section]);
-  async function logout(){try{await request("/auth/logout","POST");}finally{setUser(null);setRows([]);setSection("dashboard");}}
+  async function logout(){try{await request("/auth/logout","POST");}finally{setUser(null);setRows([]);setSelectedEmployeeId(null);setPeopleDestination("announcements");setSection("dashboard");}}
   async function changePresence(status:string){
    try{await request("/me/presence","PUT",{status});}catch(e){setError((e as Error).message)}
   }
