@@ -414,7 +414,7 @@ func configureScreenshotUI() {
  procShowWindow.Call(screenshotInfo,mode)
  // Show the notice controls only until the first acknowledgement.
  // HR manages policy thereafter; employees can still explicitly exit.
- wantAgree:=screenshotHRApproved && !screenshotAcknowledged
+ wantAgree:=screenshotHRApproved && (!screenshotAcknowledged || cfg.ScreenshotsPaused)
  wantDecline:=screenshotHRApproved && !screenshotAcknowledged
  if wantAgree {setText(screenshotAgree,"Allow work screenshots")}
  setText(screenshotDecline,"Not now")
