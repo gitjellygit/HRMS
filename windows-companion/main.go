@@ -877,7 +877,8 @@ func windowProc(h uintptr, message uint32, wp, lp uintptr) uintptr {
         tick()
 		return 0
 	case wmClose:
-		// X hides the status window; explicit Exit alone requires a reason.
+		// X only hides the status window to the tray; monitoring stays active.
+		// The explicit Exit action alone requires a reason.
 		configureExitUI(false)
 		procShowWindow.Call(hwnd, swHide)
 		return 0
