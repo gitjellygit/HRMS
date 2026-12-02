@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+    "runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -822,7 +823,9 @@ func windowProc(h uintptr, message uint32, wp, lp uintptr) uintptr {
 		setText(statusText, "Registering company laptop with HRMS. No activity collected before HR assignment.")
 		updateTrayTip("JellyGit Work Connect - Pending assignment")
 		procSetTimer.Call(hwnd, 1, 1000, 0)
-		tick() // begin assignment checks; no activity collection while pending
+        // Do not re-enter networking/status logic from WM_CREATE while the
+        // parent window is still being constructed. WM_TIMER starts it shortly.
+        // All network operations remain off the UI thread.
 		return 0
 	case wmTray:
 		if lp == wmLButtonUp || lp == wmRButtonUp {
@@ -892,6 +895,12 @@ func windowProc(h uintptr, message uint32, wp, lp uintptr) uintptr {
 	return result
 }
 func main() {
+    // Win32 HWNDs, callbacks, message dispatch, and child controls are bound
+    // to the OS thread that created them. Without this, Go may resume the
+    // goroutine after a syscall on a different thread, leaving a visible but
+    // non-responsive window (including the Exit form).
+    runtime.LockOSThread()
+    defer runtime.UnlockOSThread()
 	// Prevent two double-clicked copies from enrolling the same workstation twice.
 	mutexName, _ := syscall.UTF16PtrFromString("Local\\JellyGitActivityCompanion")
 	mutex, _, mutexErr := procCreateMutex.Call(0, 0, uintptr(unsafe.Pointer(mutexName)))
