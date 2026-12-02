@@ -401,7 +401,7 @@ func makeControl(class, title string, x, y, w, h int32, id int, style uint32) ui
 	handle, _, _ := procCreateWindowEx.Call(0, ptr(class), ptr(title), uintptr(wsChild|wsVisible|style), uintptr(x), uintptr(y), uintptr(w), uintptr(h), hwnd, uintptr(id), 0, 0)
 	return handle
 }
-func dialog(s string) { procMessageBox.Call(hwnd, ptr(s), ptr("JellyGit Activity Companion"), 0x40) }
+func dialog(s string) { procMessageBox.Call(hwnd, ptr(s), ptr("JellyGit Work Connect"), 0x40) }
 func configureScreenshotUI() {
  show:=screenshotHRApproved && !screenshotAcknowledged
  mode:=uintptr(swHide)
@@ -506,9 +506,9 @@ func captureWorkScreen() ([]byte,error) {
  defer procDeleteObject.Call(bmp)
  old,_,_:=procSelectObject.Call(mem,bmp)
  if old==0{return nil,errors.New("Cannot select capture bitmap")}
- defer procSelectObject.Call(mem,old)
  ok,_,_:=procBitBlt.Call(mem,0,0,width,height,desktop,0,0,0x00CC0020)
  if ok==0{return nil,errors.New("Windows screen capture failed")}
+ procSelectObject.Call(mem,old)
  info:=bitmapInfo{Header:bitmapHeader{Size:40,Width:int32(w),Height:-int32(h),Planes:1,BitCount:32}}
  pixels:=make([]byte,w*h*4)
  if count,_,_:=procGetDIBits.Call(mem,bmp,0,height,uintptr(unsafe.Pointer(&pixels[0])),uintptr(unsafe.Pointer(&info)),0);count==0{
@@ -580,11 +580,11 @@ func tick() {
 			registrationBusy = false
 			if err != nil {
 				setText(statusText, "Cannot contact HRMS yet. Waiting and retrying registration.\r\n"+err.Error())
-				updateTrayTip("JellyGit Activity Companion - Registration retry")
+				updateTrayTip("JellyGit Work Connect - Registration retry")
 			} else {
 				registrationReady = true
 				setText(statusText, "Laptop registered. Waiting for HR to assign and approve monitoring.\r\nNo activity data is being collected.")
-				updateTrayTip("JellyGit Activity Companion - Pending HR assignment")
+				updateTrayTip("JellyGit Work Connect - Pending HR assignment")
 			}
 		default:
 		}
@@ -605,7 +605,7 @@ func tick() {
    if active {connectionLog("Monitoring paused: assignment no longer authorized")}
    active=false
    setText(statusText,"Monitoring paused. HRMS has not authorized this device.\r\n"+check.problem)
-   updateTrayTip("JellyGit Activity Companion - Not assigned")
+   updateTrayTip("JellyGit Work Connect - Not assigned")
   } else if !active {
    active=true
    lastTick=now
@@ -614,7 +614,7 @@ func tick() {
    heartbeatFailures=0
    connectionLog("HR assignment confirmed; monitoring started")
    setText(statusText,"Assigned by HR. Waiting for first accepted heartbeat.")
-   updateTrayTip("JellyGit Activity Companion - Monitoring")
+   updateTrayTip("JellyGit Work Connect - Monitoring")
   }
  default:
  }
@@ -665,13 +665,13 @@ func tick() {
    }
    connectionLog("Heartbeat delivery failed: "+diagnostic+"; retry scheduled")
    setText(statusText,fmt.Sprintf("HRMS heartbeat failed: %s. Retrying (attempt %d).\r\nLast accepted: %s",diagnostic,heartbeatFailures,formatHeartbeatTime(lastBeatSuccess)))
-   updateTrayTip("JellyGit Activity Companion - Reconnecting")
+   updateTrayTip("JellyGit Work Connect - Reconnecting")
   } else {
    if heartbeatFailures>0 {connectionLog("Heartbeat delivery recovered")}
    heartbeatFailures=0
    lastBeatSuccess=now
    setText(statusText,"Monitoring active. Last accepted heartbeat: "+formatHeartbeatTime(lastBeatSuccess))
-   updateTrayTip("JellyGit Activity Companion - Monitoring")
+   updateTrayTip("JellyGit Work Connect - Monitoring")
   }
  default:
  }
@@ -775,7 +775,7 @@ func windowProc(h uintptr, message uint32, wp, lp uintptr) uintptr {
         configureScreenshotUI()
 		icon = notifyIcon{CbSize: uint32(unsafe.Sizeof(notifyIcon{})), Hwnd: hwnd, UID: 1, Flags: nifMessage | nifIcon | nifTip, CallbackMessage: wmTray}
 		icon.HIcon, _, _ = procLoadIcon.Call(0, 32512) // standard application icon
-		copy(icon.Tip[:], syscall.StringToUTF16("JellyGit Activity Companion - Monitoring"))
+		copy(icon.Tip[:], syscall.StringToUTF16("JellyGit Work Connect - Monitoring"))
 		iconChange(true)
 		// A missing or invalid enrollment cannot collect activity. Provide a clear
 		// setup error instead of silently running an unconfigured background app.
@@ -788,7 +788,7 @@ func windowProc(h uintptr, message uint32, wp, lp uintptr) uintptr {
 		active = false // Never collect activity until HR assignment is confirmed.
 		lastAssignmentCheck = time.Time{}
 		setText(statusText, "Registering company laptop with HRMS. No activity collected before HR assignment.")
-		updateTrayTip("JellyGit Activity Companion - Pending assignment")
+		updateTrayTip("JellyGit Work Connect - Pending assignment")
 		procSetTimer.Call(hwnd, 1, 1000, 0)
 		tick() // begin assignment checks; no activity collection while pending
 		return 0

@@ -31,15 +31,15 @@ jobs:
           GOOS: windows
           GOARCH: amd64
           CGO_ENABLED: "0"
-        run: go build -trimpath -ldflags="-s -w -H windowsgui" -o JellyGit_Activity_Companion_Windows_v0.7.exe main.go
+        run: go build -trimpath -ldflags="-s -w -H windowsgui" -o JellyGit_Work_Connect_Windows_v0.8.exe main.go
       - name: SHA256 manifest
-        run: sha256sum JellyGit_Activity_Companion_Windows_v0.7.exe > SHA256SUMS.txt
+        run: sha256sum JellyGit_Work_Connect_Windows_v0.8.exe > SHA256SUMS.txt
       - name: Upload unsigned pilot build
         uses: actions/upload-artifact@v4
         with:
-          name: JellyGit-Activity-Companion-v0.7-UNSIGNED-PILOT
+          name: JellyGit-Work-Connect-v0.8-UNSIGNED-PILOT
           path: |
-            windows-companion/JellyGit_Activity_Companion_Windows_v0.7.exe
+            windows-companion/JellyGit_Work_Connect_Windows_v0.8.exe
             windows-companion/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7

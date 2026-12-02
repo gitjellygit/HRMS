@@ -1,10 +1,10 @@
-# JellyGit Activity Companion v0.7 (Windows pilot)
+# JellyGit Activity Companion v0.8 (Windows pilot)
 
 This portable Windows tray executable is built from the user's v0.5 Go source and adapted for **automatic pending device registration**, without manually creating a configuration file.
 
 Build on a workstation with Go:
 ```bash
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags='-s -w -H windowsgui' -o JellyGit_Activity_Companion_Windows_v0.7.exe main.go
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags='-s -w -H windowsgui' -o JellyGit_Activity_Companion_Windows_v0.8.exe main.go
 ```
 
 On first run it detects Windows hostname, calls `https://api-hrms.jellygit.com/activity-agent/register-auto` and automatically saves its device bearer token under the running user's local AppData directory. If offline, it retries. No activity should be collected until the backend reports that HR assigned an active employee. Assigned status is rechecked periodically.
@@ -12,7 +12,7 @@ On first run it detects Windows hostname, calls `https://api-hrms.jellygit.com/a
 The API requires `HRMS_ACTIVITY_AUTO_REGISTER_ENABLED=true` and the migration from PR #57 applied. Rate-limit this untrusted endpoint at the edge. **A self-reported hostname is not evidence of company device identity.** HR must verify the company asset and provide monitoring notice before assignment. The tray provides visible notice. No covert recording, screenshots, keystrokes or URLs are implemented.
 
 **Release gates:** source review, Windows 10/11 end-to-end tests against Hostinger, authenticated role checks, reconnection/revocation verification, employee privacy review, signing and malware scan. No build artifacts or developer secrets should be committed to GitHub. This is a portable EXE, not a service or MSI installer.
-## v0.7 reliability
+## v0.8 reliability
 - Every accepted monitoring heartbeat is acknowledged; failures are retried after about 10 seconds rather than silently swallowed.
 - Temporary assignment-check failures preserve the last verified HR assignment. Definitive pending, rejected, or revoked status still pauses monitoring.
 - Diagnostic connection events (no bearer token, application names, or browsing details) are written to `%LOCALAPPDATA%\\JellyGitActivity\\connection.log` with rotation at 64 KiB.
@@ -21,3 +21,10 @@ The API requires `HRMS_ACTIVITY_AUTO_REGISTER_ENABLED=true` and the migration fr
 
 ## Browser tab monitoring boundary
 This pilot records only foreground application names and aggregate active/idle time, not Chrome tabs, URLs, page titles, page content, or typing. Domain-level reporting would require a separate approved managed-browser extension, explicit employee notice, a work-domain allowlist, and security/privacy review. Do not equate browser time with employee productivity.
+
+## Screenshot pilot (v0.8)
+Screenshots are **disabled by default**, including after an EXE update. HR must explicitly enable the policy on an assigned device in HRMS, the server must be configured with \`HRMS_SCREENSHOTS_ENABLED=true\` and \`HRMS_SCREENSHOT_FERNET_KEY\`, and the employee must acknowledge the notice on their company work device using the visible tray status window. No automatic, covert opt-in is implemented.
+
+Once both approvals are recorded, the companion takes an image of the primary work desktop approximately every 5 minutes when active; only a JPEG at up to 1280x720 is uploaded. It cannot provide reliable per-Chrome-tab history. The encrypted screenshots are stored in the private uploads volume; PostgreSQL stores metadata only. HR-accessible images expire after seven days, and the background worker deletes expired files. Do not use this pilot on personal laptops or before the employee privacy notice/authorization is in place. Screenshots can contain sensitive information; do not enable them without appropriate policy, exclusions and review.
+
+Generate the server-only key once with \`python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())'\` and add it to your protected production environment as \`HRMS_SCREENSHOT_FERNET_KEY\`. Never commit or share that secret. Key rotation must be planned because the old key is needed to read existing encrypted screenshots. For high-assurance production, use managed object storage/KMS and retention automation.
