@@ -1,6 +1,6 @@
 //go:build windows
 
-// JellyGit Activity Companion v0.8.2: automatic tray monitoring with reason-gated exit.
+// JellyGit Activity Companion v0.8.3: automatic tray monitoring with reason-gated exit.
 // Foreground-app tracking and optional, explicitly acknowledged work-screen captures.
 package main
 
@@ -10,6 +10,7 @@ import (
  "image"
  "image/jpeg"
  "mime/multipart"
+ "net/textproto"
 	"errors"
 	"fmt"
 	"io"
@@ -569,7 +570,10 @@ func sendScreenshot() {
   var body bytes.Buffer
   writer:=multipart.NewWriter(&body)
   var part io.Writer
-  part,err=writer.CreateFormFile("image","work-screen.jpg")
+  headers:=make(textproto.MIMEHeader)
+   headers.Set("Content-Disposition",`form-data; name="image"; filename="work-screen.jpg"`)
+   headers.Set("Content-Type","image/jpeg")
+   part,err=writer.CreatePart(headers)
   if err==nil {
    _,err=part.Write(raw)
   }
@@ -933,7 +937,7 @@ func main() {
 	if atom == 0 {
 		panic(e)
 	}
-	win, _, e := procCreateWindowEx.Call(0, cls.ClassName, ptr("JellyGit Work Connect v0.8.2"), wsOverlappedWindow, 300, 150, 590, 500, 0, 0, instance, 0)
+	win, _, e := procCreateWindowEx.Call(0, cls.ClassName, ptr("JellyGit Work Connect v0.8.3"), wsOverlappedWindow, 300, 150, 590, 500, 0, 0, instance, 0)
 	if win == 0 {
 		panic(e)
 	}
