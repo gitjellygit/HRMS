@@ -412,14 +412,12 @@ func configureScreenshotUI() {
  mode:=uintptr(swHide)
  if screenshotHRApproved {mode=swShow}
  procShowWindow.Call(screenshotInfo,mode)
- wantAgree:=screenshotHRApproved && (!screenshotAcknowledged || cfg.ScreenshotsPaused)
- wantDecline:=screenshotHRApproved && !cfg.ScreenshotsPaused
- if wantAgree {
-  label:="Allow work screenshots"
-  if screenshotAcknowledged {label="Resume work screenshots"}
-  setText(screenshotAgree,label)
- }
- if screenshotAcknowledged {setText(screenshotDecline,"Pause screenshots")} else {setText(screenshotDecline,"Not now")}
+ // Show the notice controls only until the first acknowledgement.
+ // HR manages policy thereafter; employees can still explicitly exit.
+ wantAgree:=screenshotHRApproved && !screenshotAcknowledged
+ wantDecline:=screenshotHRApproved && !screenshotAcknowledged
+ if wantAgree {setText(screenshotAgree,"Allow work screenshots")}
+ setText(screenshotDecline,"Not now")
  if wantAgree {procShowWindow.Call(screenshotAgree,swShow)} else {procShowWindow.Call(screenshotAgree,swHide)}
  if wantDecline {procShowWindow.Call(screenshotDecline,swShow)} else {procShowWindow.Call(screenshotDecline,swHide)}
 }
@@ -879,8 +877,9 @@ func windowProc(h uintptr, message uint32, wp, lp uintptr) uintptr {
         tick()
 		return 0
 	case wmClose:
-		showWindow()
-		configureExitUI(true)
+		// X hides the status window; explicit Exit alone requires a reason.
+		configureExitUI(false)
+		procShowWindow.Call(hwnd, swHide)
 		return 0
 	case wmDestroy:
 		if !exiting {
