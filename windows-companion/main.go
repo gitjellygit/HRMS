@@ -140,6 +140,7 @@ type config struct {
 	DeviceToken    string `json:"device_token"`
 	EmployeeID     int    `json:"employee_id,omitempty"`
 	InvitationCode string `json:"invitation_code,omitempty"`
+ ScreenshotsPaused bool `json:"screenshots_paused,omitempty"`
 }
 type payload struct {
 	State         string           `json:"state"`
@@ -155,7 +156,11 @@ var active, quitPrompt, exiting bool
 var exitSending bool
 var exitResult = make(chan error, 1)
 var screenshotPolicyResult = make(chan capturePolicy, 1)
-var screenshotConsentResult = make(chan error, 1)
+type consentResult struct {
+ acknowledged bool
+ err error
+}
+var screenshotConsentResult = make(chan consentResult, 1)
 var screenshotUploadResult = make(chan error, 1)
 var screenshotPolicyBusy, screenshotConsentBusy, screenshotUploadBusy bool
 var screenshotAllowed, screenshotHRApproved, screenshotAcknowledged bool
@@ -403,12 +408,19 @@ func makeControl(class, title string, x, y, w, h int32, id int, style uint32) ui
 }
 func dialog(s string) { procMessageBox.Call(hwnd, ptr(s), ptr("JellyGit Work Connect"), 0x40) }
 func configureScreenshotUI() {
- show:=screenshotHRApproved && !screenshotAcknowledged
  mode:=uintptr(swHide)
- if show {mode=swShow}
- for _,control:=range []uintptr{screenshotInfo,screenshotAgree,screenshotDecline}{
-  procShowWindow.Call(control,mode)
+ if screenshotHRApproved {mode=swShow}
+ procShowWindow.Call(screenshotInfo,mode)
+ wantAgree:=screenshotHRApproved && (!screenshotAcknowledged || cfg.ScreenshotsPaused)
+ wantDecline:=screenshotHRApproved && !cfg.ScreenshotsPaused
+ if wantAgree {
+  label:="Allow work screenshots"
+  if screenshotAcknowledged {label="Resume work screenshots"}
+  setText(screenshotAgree,label)
  }
+ if screenshotAcknowledged {setText(screenshotDecline,"Pause screenshots")} else {setText(screenshotDecline,"Not now")}
+ if wantAgree {procShowWindow.Call(screenshotAgree,swShow)} else {procShowWindow.Call(screenshotAgree,swHide)}
+ if wantDecline {procShowWindow.Call(screenshotDecline,swShow)} else {procShowWindow.Call(screenshotDecline,swHide)}
 }
 func configureExitUI(show bool) {
 	mode := swHide
@@ -458,8 +470,8 @@ func readScreenshotPolicy() {
  }
  select{case screenshotPolicyResult<-policy:default:}
 }
-func saveScreenshotConsent() {
- req,err:=http.NewRequest("POST",defaultAPIURL+"/activity-agent/screenshot-consent",strings.NewReader(`{"acknowledged":true}`))
+func saveScreenshotConsent(acknowledged bool) {
+ req,err:=http.NewRequest("POST",defaultAPIURL+"/activity-agent/screenshot-consent",strings.NewReader(fmt.Sprintf(`{"acknowledged":%t}`,acknowledged)))
  if err==nil {
   req.Header.Set("Authorization","Bearer "+cfg.DeviceToken)
   req.Header.Set("Content-Type","application/json")
@@ -471,7 +483,7 @@ func saveScreenshotConsent() {
    resp.Body.Close()
   }
  }
- select{case screenshotConsentResult<-err:default:}
+ select{case screenshotConsentResult<-consentResult{acknowledged:acknowledged,err:err}:default:}
 }
 type bitmapHeader struct{
  Size uint32
@@ -489,6 +501,16 @@ type bitmapHeader struct{
 type bitmapInfo struct {
  Header bitmapHeader
  Colors [1]uint32
+}
+func screenshotForegroundAllowed() bool {
+ // Best-effort exclusions. Window-level titles and sensitive browser tabs
+ // are not reliably identifiable by a native agent.
+ switch foregroundApp() {
+ case "unknown","protected","logonui","lockapp","credentialuibroker",
+      "1password","bitwarden","keepass","keepassxc","authy","signal","whatsapp":
+  return false
+ }
+ return true
 }
 func captureWorkScreen() ([]byte,error) {
  width,_,_:=procGetSystemMetrics.Call(0)
@@ -692,7 +714,7 @@ func tick() {
   screenshotPolicyBusy=false
   screenshotHRApproved=policy.HREnabled
   screenshotAcknowledged=policy.Acknowledged
-  screenshotAllowed=policy.Enabled
+  screenshotAllowed=policy.Enabled && !cfg.ScreenshotsPaused
   configureScreenshotUI()
   if screenshotHRApproved && !screenshotAcknowledged {
    updateTrayTip("JellyGit Work Connect - screenshot notice requires review")
@@ -705,17 +727,27 @@ func tick() {
   go readScreenshotPolicy()
  }
  select {
- case err:=<-screenshotConsentResult:
+ case result:=<-screenshotConsentResult:
   screenshotConsentBusy=false
-  if err==nil{
-   screenshotAcknowledged=true
-   screenshotAllowed=true
+  if result.err==nil{
+   screenshotAcknowledged=result.acknowledged
+   screenshotAllowed=result.acknowledged && screenshotHRApproved && !cfg.ScreenshotsPaused
    configureScreenshotUI()
-   connectionLog("Screenshot policy acknowledged")
-   updateTrayTip("JellyGit Work Connect - screenshot capture enabled")
+   if screenshotAllowed {
+    connectionLog("Screenshot policy acknowledged")
+    updateTrayTip("JellyGit Work Connect - screenshot capture enabled")
+   }else{
+    connectionLog("Screenshot consent withdrawn; capture paused")
+    updateTrayTip("JellyGit Work Connect - screenshot capture paused")
+   }
   } else {
-   connectionLog("Screenshot acknowledgement failed")
-   setText(statusText,"Screenshot acknowledgement failed. Retry from the status window.")
+   connectionLog("Screenshot consent request failed")
+   if cfg.ScreenshotsPaused {
+    screenshotAllowed=false
+    setText(statusText,"Screenshots paused locally. Server acknowledgement will be retried.")
+   }else{
+    setText(statusText,"Screenshot acknowledgement failed. Retry from the status window.")
+   }
   }
  default:
  }
@@ -726,8 +758,8 @@ func tick() {
   if err==nil {connectionLog("Screenshot upload confirmed")}
  default:
  }
- if screenshotAllowed && !screenshotUploadBusy && now.Sub(lastScreenshotAttempt)>=5*time.Minute &&
-    idleDuration()<5*time.Minute && foregroundApp()!="unknown" {
+ if screenshotAllowed && !cfg.ScreenshotsPaused && !screenshotUploadBusy && now.Sub(lastScreenshotAttempt)>=5*time.Minute &&
+    idleDuration()<5*time.Minute && screenshotForegroundAllowed() {
   screenshotUploadBusy=true
   lastScreenshotAttempt=now
   go sendScreenshot()
@@ -806,16 +838,28 @@ func windowProc(h uintptr, message uint32, wp, lp uintptr) uintptr {
 		case btnConfirm:
             stopWithReason()
         case btnScreenConsent:
-            if screenshotHRApproved && !screenshotAcknowledged && !screenshotConsentBusy {
-                screenshotConsentBusy=true
-                setText(statusText,"Saving screenshot acknowledgement…")
-                go saveScreenshotConsent()
+            if screenshotHRApproved && !screenshotConsentBusy {
+                cfg.ScreenshotsPaused=false
+                if err:=saveConfig();err!=nil {
+                    dialog("Cannot save screenshot permission preference. "+err.Error())
+                }else{
+                    screenshotConsentBusy=true
+                    setText(statusText,"Saving screenshot acknowledgement…")
+                    go saveScreenshotConsent(true)
+                }
             }
         case btnScreenDecline:
+            cfg.ScreenshotsPaused=true
             screenshotAllowed=false
-            screenshotHRApproved=false
+            if err:=saveConfig();err!=nil {
+                dialog("Unable to save screenshot pause preference. "+err.Error())
+            }
             configureScreenshotUI()
-            setText(statusText,"Screenshot acknowledgement deferred. No screenshots will be captured.")
+            setText(statusText,"Screenshot capture paused on this laptop.")
+            if screenshotHRApproved && !screenshotConsentBusy {
+                screenshotConsentBusy=true
+                go saveScreenshotConsent(false)
+            }
 		}
 		return 0
 	case wmExitComplete:

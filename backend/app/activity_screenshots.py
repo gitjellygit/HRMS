@@ -41,7 +41,13 @@ class ScreenshotConsent(BaseModel):
     acknowledged:bool
 
 def global_enabled():
-    return os.getenv("HRMS_SCREENSHOTS_ENABLED","false").lower() in ("true","1","yes")
+    if os.getenv("HRMS_SCREENSHOTS_ENABLED","false").lower() not in ("true","1","yes"):
+        return False
+    try:
+        cipher()  # Fail closed: never request a capture if encrypted storage is unavailable.
+        return True
+    except HTTPException:
+        return False
 
 def cipher():
     secret=os.getenv("HRMS_SCREENSHOT_FERNET_KEY","")
