@@ -205,6 +205,8 @@ def list_devices(user:Employee=Depends(current_user),db:Session=Depends(db_sessi
     devices=db.scalars(select(ActivityDevice).order_by(ActivityDevice.employee_id,ActivityDevice.id)).all()
     now=utcnow()
     employees={e.id:e.name for e in db.scalars(select(Employee)).all()}
+    from .activity_screenshots import global_enabled
+    screenshots_available=global_enabled()
     result=[]
     for d in devices:
         seen=d.last_seen
@@ -213,7 +215,7 @@ def list_devices(user:Employee=Depends(current_user),db:Session=Depends(db_sessi
         status="revoked" if d.revoked else ("pending" if d.employee_id is None else ("monitoring" if online else ("stopped" if d.state=="stopped" else "offline")))
         result.append({"id":d.id,"employee_id":d.employee_id,"employee_name":employees.get(d.employee_id,"Unassigned device"),"device_label":d.device_label,
                        "status":status,"last_seen":seen,
-                       "active_seconds":d.active_seconds,"idle_seconds":d.idle_seconds,"apps":json.loads(d.app_usage_json or "{}"),"exit_reason":d.exit_reason if d.state=="stopped" else "","revoked":d.revoked,"screenshots_enabled":bool(d.screenshot_enabled),"screenshots_acknowledged":bool(d.screenshot_consent_at)})
+                       "active_seconds":d.active_seconds,"idle_seconds":d.idle_seconds,"apps":json.loads(d.app_usage_json or "{}"),"exit_reason":d.exit_reason if d.state=="stopped" else "","revoked":d.revoked,"screenshots_enabled":bool(d.screenshot_enabled),"screenshots_acknowledged":bool(d.screenshot_consent_at),"screenshots_available":screenshots_available})
     return result
 
 @router.post("/devices/{device_id}/revoke")

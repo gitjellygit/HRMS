@@ -86,6 +86,8 @@ def cleanup_expired(db:Session):
 def set_policy(device_id:int,payload:ScreenshotPolicy,user:Employee=Depends(current_user),
                db:Session=Depends(db_session)):
     require_hr(user)
+    if payload.enabled and not global_enabled():
+        raise HTTPException(503,"Screenshot storage is disabled or its encryption key is missing. Ask an administrator to configure screenshot storage.")
     device=db.get(ActivityDevice,device_id)
     if not device or device.revoked or not eligible(device,db):
         raise HTTPException(404,"Assigned device not found.")
@@ -93,6 +95,8 @@ def set_policy(device_id:int,payload:ScreenshotPolicy,user:Employee=Depends(curr
     if not payload.enabled:
         # Require fresh acknowledgement if HR subsequently re-enables capture.
         device.screenshot_consent_at=None
+    from .people_operations import audit
+    audit(db,user,"activity_device",device.id,"screenshots_enabled" if payload.enabled else "screenshots_disabled")
     db.commit()
     return {"device_id":device.id,"enabled":device.screenshot_enabled,
             "acknowledged":bool(device.screenshot_consent_at)}

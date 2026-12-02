@@ -6,7 +6,7 @@ type Device={
  id:number;employee_id:number|null;employee_name:string;device_label:string;
  status:string;last_seen:string|null;active_seconds:number;idle_seconds:number;
  apps:Record<string,number>;exit_reason:string;revoked:boolean;
- screenshots_enabled:boolean;screenshots_acknowledged:boolean
+ screenshots_enabled:boolean;screenshots_acknowledged:boolean;screenshots_available:boolean
 };
 const minutes=(value:number)=>Math.round((Number(value)||0)/60);
 const elapsed=(value:string|null)=>value?new Date(value).toLocaleString():"Never";
@@ -71,7 +71,7 @@ export default function DeviceMonitoringDashboard({api}:{api:string}){
    const response=await fetch(api+"/activity-agent/devices/"+device.id+"/screenshot-policy",{
      method:"PUT",credentials:"include",headers:{"Content-Type":"application/json"},
      body:JSON.stringify({enabled:!device.screenshots_enabled})});
-   if(!response.ok)throw new Error("Could not update device screenshot policy.");
+   if(!response.ok){const body=await response.json().catch(()=>({detail:"Could not update device screenshot policy."}));throw new Error(body.detail||"Could not update device screenshot policy.");}
    await refresh();
   }catch(e){setShotError((e as Error).message)}
   finally{setPolicySaving(false)}
@@ -116,10 +116,10 @@ export default function DeviceMonitoringDashboard({api}:{api:string}){
    <div className="jg-monitoring-screenshot-controls">
     <h4>Work-device screenshots</h4>
     <p>Optional, disclosed capture of the primary work desktop every 5 minutes. Images are encrypted, HR-restricted and deleted after 7 days. Employees must acknowledge capture on their laptop before the first upload.</p>
-    <button type="button" className="employee-cancel" disabled={policySaving} onClick={()=>void toggleScreenshots(detail)}>
+    <button type="button" className="employee-cancel" disabled={policySaving||(!detail.screenshots_available&&!detail.screenshots_enabled)} onClick={()=>void toggleScreenshots(detail)}>
       {policySaving?"Saving…":detail.screenshots_enabled?"Disable screenshots for device":"Request screenshots from device"}
     </button>
-    <span>{detail.screenshots_enabled?(detail.screenshots_acknowledged?"Employee acknowledged screenshot policy":"Waiting for employee acknowledgement"):"Screenshot capture not requested"}</span>
+    <span>{!detail.screenshots_available?"Screenshot storage is disabled on the server; configure the encryption key and enable the feature first.":detail.screenshots_enabled?(detail.screenshots_acknowledged?"Employee acknowledged screenshot policy":"Waiting for employee acknowledgement"):"Screenshot capture not requested"}</span>
    </div>
    <div className="jg-monitoring-screenshot-gallery">
     <h4>Recent screenshots</h4>
