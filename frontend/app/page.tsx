@@ -53,8 +53,18 @@ const sections = [
 export default function Home() {
   const [ready,setReady] = useState(false);
   const [user,setUser] = useState<User|null>(null);
-  const [section,setSection] = useState("dashboard");
-  const [peopleDestination,setPeopleDestination]=useState("announcements");
+  // Keep the selected workspace across browser refreshes in the same tab.
+  const [section,setSection] = useState(()=>{
+    if(typeof window==="undefined")return "dashboard";
+    const saved=window.sessionStorage.getItem("jellygit-hrms-section");
+    return saved && sections.some(item=>item.id===saved) ? saved : "dashboard";
+  });
+  const [peopleDestination,setPeopleDestination]=useState(()=>{
+    if(typeof window==="undefined")return "announcements";
+    return window.sessionStorage.getItem("jellygit-hrms-people-tab")||"announcements";
+  });
+  useEffect(()=>{window.sessionStorage.setItem("jellygit-hrms-section",section)},[section]);
+  useEffect(()=>{window.sessionStorage.setItem("jellygit-hrms-people-tab",peopleDestination)},[peopleDestination]);
   function navigateNotification(destination:string){
     if(destination.startsWith("people:")){
       setPeopleDestination(destination.slice(7));setSection("people");
@@ -153,6 +163,7 @@ export default function Home() {
     if(!user||user.must_change_password)return;
     fetch(API+"/me/presence",{credentials:"include"}).then(r=>r.ok?r.json():null).then(v=>{if(v){setHasPhoto(v.has_photo)}}).catch(()=>{});
   },[user]);
+  useEffect(()=>{if(user&&!user.must_change_password&&!visible.some(item=>item.id===section)&&section!=="employee-record")setSection("dashboard")},[user,section]);
   useEffect(()=>{if(user&&!user.must_change_password&&!["organization","orgchart","profile","approvals","bulk","employee-record","hrdesk","leaves","projects","policies","performance","payroll","people","time","finance","governance","notifications"].includes(section))refresh(section);},[user,section]);
   async function logout(){try{await request("/auth/logout","POST");}finally{setUser(null);setRows([]);setSection("dashboard");}}
   async function changePresence(status:string){
@@ -270,7 +281,7 @@ export default function Home() {
     </div>}
     <div className="hrms-user-meta"><strong>{user.name}</strong><small>{user.role}</small></div>
   </div></div></div>{error&&<div className="error" role="alert">{error}</div>}{success&&<div className="app-global-success" role="status">{success}<button type="button" onClick={()=>setSuccess("")} aria-label="Dismiss">×</button></div>}
-    {section==="notifications"?<NotificationCenter api={API} viewAll onNavigate={navigateNotification} onBack={()=>setSection("dashboard")}/> :section==="governance"?<GovernancePanel api={API} user={user}/> :section==="finance"?<FinanceWorkspace api={API} user={user}/> :section==="performance"?<PerformanceWorkspace api={API} user={user}/> :section==="payroll"?<PayrollWorkspace api={API} user={user}/> :section==="people"?<PeopleOpsWorkspace api={API} user={user} initialTab={peopleDestination}/> :section==="time"?<TimeWorkspace api={API} user={user}/> :section==="policies"?<CompanyPolicies api={API} user={user}/>:section==="projects"?<ProjectsManagement api={API} canCreate={Boolean(canHR)}/>:section==="leaves"?<LeaveWorkspace api={API} user={user}/>:section==="hrdesk"?<HRDesk api={API}/>:section==="employees"?<EmployeeManagement api={API} canCreate={Boolean(canHR)} currentRole={user.role} onOpenEmployee={id=>{setSelectedEmployeeId(id);setSection("employee-record")}}/>:
+    {section==="notifications"?<NotificationCenter api={API} viewAll onNavigate={navigateNotification} onBack={()=>setSection("dashboard")}/> :section==="governance"?<GovernancePanel api={API} user={user}/> :section==="finance"?<FinanceWorkspace api={API} user={user}/> :section==="performance"?<PerformanceWorkspace api={API} user={user}/> :section==="payroll"?<PayrollWorkspace api={API} user={user}/> :section==="people"?<PeopleOpsWorkspace api={API} user={user} initialTab={peopleDestination} onTabChange={setPeopleDestination}/> :section==="time"?<TimeWorkspace api={API} user={user}/> :section==="policies"?<CompanyPolicies api={API} user={user}/>:section==="projects"?<ProjectsManagement api={API} canCreate={Boolean(canHR)}/>:section==="leaves"?<LeaveWorkspace api={API} user={user}/>:section==="hrdesk"?<HRDesk api={API}/>:section==="employees"?<EmployeeManagement api={API} canCreate={Boolean(canHR)} currentRole={user.role} onOpenEmployee={id=>{setSelectedEmployeeId(id);setSection("employee-record")}}/>:
     ["employee-record","organization","orgchart","profile","approvals","bulk"].includes(section)?
       <CoreWorkspace api={API} mode={(section==="employee-record"?"profile":section==="organization"?"organization":section==="orgchart"?"orgchart":section==="profile"?"profile":section==="approvals"?"approvals":"bulk")}
         user={user as any} employeeId={section==="employee-record"?selectedEmployeeId:null}
