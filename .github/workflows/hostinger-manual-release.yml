@@ -26,8 +26,12 @@ jobs:
           set -euo pipefail
           # A manual production release must deploy an exact main commit with passing main CI.
           for attempt in {1..25}; do
-            runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" -f head_sha="$DEPLOY_SHA" -f per_page=50)"
-            result="$(jq -r --arg sha "$DEPLOY_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .event == "push")]|sort_by(.created_at)|last|.conclusion // empty' <<< "$runs")"
+            # GitHub's workflow-specific head_sha filter can return an empty
+            # result even when the push check is present in repository runs.
+            # Fetch recent repository runs and verify the exact SHA, workflow,
+            # event and conclusion locally; never accept a PR-only check.
+            runs="$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/runs" -f per_page=100)"
+            result="$(jq -r --arg sha "$DEPLOY_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .event == "push" and .path == ".github/workflows/checks.yml")]|sort_by(.created_at)|last|.conclusion // empty' <<< "$runs")"
             if [[ "$result" == success ]]; then
               echo "Verified passing main HRMS checks for $DEPLOY_SHA"
               exit 0
