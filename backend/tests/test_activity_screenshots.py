@@ -47,6 +47,9 @@ def test_screenshot_requires_hr_policy_and_device_acknowledgement(monkeypatch,tm
         policy=client.put(f"/activity-agent/devices/{device_id}/screenshot-policy",
                           headers=ORIGIN,json={"enabled":True})
         assert policy.status_code==200,policy.text
+        # The desktop agent sends a bearer token without the logged-in admin's
+        # session cookie. Log out to test real device-origin requests.
+        client.post("/auth/logout",headers=ORIGIN)
         assert upload().status_code==403 # still waiting for employee acknowledgement
         accepted=client.post("/activity-agent/screenshot-consent",
                              headers=authorization,json={"acknowledged":True})
@@ -57,6 +60,9 @@ def test_screenshot_requires_hr_policy_and_device_acknowledgement(monkeypatch,tm
         created=upload()
         assert created.status_code==201,created.text
         assert upload().status_code==429 # frequency limit
+        login=client.post("/auth/login",json={"email":"admin@example.com",
+                                              "password":"test-admin-password-12345"})
+        assert login.status_code==200
         metadata=client.get(f"/activity-agent/screenshots?device_id={device_id}")
         assert metadata.status_code==200
         shot=metadata.json()[0]
@@ -69,8 +75,8 @@ def test_screenshot_requires_hr_policy_and_device_acknowledgement(monkeypatch,tm
         disabled=client.put(f"/activity-agent/devices/{device_id}/screenshot-policy",
                             headers=ORIGIN,json={"enabled":False})
         assert disabled.status_code==200
-        assert upload().status_code==403
         client.post("/auth/logout",headers=ORIGIN)
+        assert upload().status_code==403
         assert client.get(f"/activity-agent/screenshots?device_id={device_id}").status_code==401
         with SessionLocal() as db:
             row=db.scalar(select(ActivityScreenshot).where(ActivityScreenshot.id==shot["id"]))
