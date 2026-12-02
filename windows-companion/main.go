@@ -1,6 +1,6 @@
 //go:build windows
 
-// JellyGit Activity Companion v0.8: automatic tray monitoring with reason-gated exit.
+// JellyGit Activity Companion v0.8.1: automatic tray monitoring with reason-gated exit.
 // Foreground-app tracking and optional, explicitly acknowledged work-screen captures.
 package main
 
@@ -918,7 +918,7 @@ func main() {
 	if atom == 0 {
 		panic(e)
 	}
-	win, _, e := procCreateWindowEx.Call(0, cls.ClassName, ptr("JellyGit Work Connect v0.8"), wsOverlappedWindow, 300, 150, 590, 500, 0, 0, instance, 0)
+	win, _, e := procCreateWindowEx.Call(0, cls.ClassName, ptr("JellyGit Work Connect v0.8.1"), wsOverlappedWindow, 300, 150, 590, 500, 0, 0, instance, 0)
 	if win == 0 {
 		panic(e)
 	}
