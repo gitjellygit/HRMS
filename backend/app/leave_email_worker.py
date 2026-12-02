@@ -14,14 +14,16 @@ logging.basicConfig(level=logging.INFO)
 logger=logging.getLogger(__name__)
 
 def once():
-    with SessionLocal() as db:
-        result=deliver_queued_emails(db,limit=50)
-    logger.info("Leave email outbox: %s",json.dumps(result))
-    # Keep screenshot retention bounded even when HR never visits the dashboard.
-    from .activity_screenshots import cleanup_expired
-    with SessionLocal() as db:
-        cleanup_expired(db)
-    return result
+    # Retention continues even if email delivery fails in this iteration.
+    try:
+        with SessionLocal() as db:
+            result=deliver_queued_emails(db,limit=50)
+        logger.info("Leave email outbox: %s",json.dumps(result))
+        return result
+    finally:
+        from .activity_screenshots import cleanup_expired
+        with SessionLocal() as db:
+            cleanup_expired(db)
 
 def main():
     if "--loop" in sys.argv:

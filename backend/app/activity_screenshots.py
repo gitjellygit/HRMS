@@ -106,7 +106,7 @@ def consent(payload:ScreenshotConsent,authorization:str|None=Header(default=None
 def get_policy(authorization:str|None=Header(default=None),
                db:Session=Depends(db_session)):
     device=authenticated_device(authorization,db)
-    return {"enabled":allowed(device,db),"hr_enabled":bool(device.screenshot_enabled),
+    return {"enabled":allowed(device,db),"hr_enabled":bool(global_enabled() and device.screenshot_enabled),
             "acknowledged":bool(device.screenshot_consent_at),
             "interval_seconds":CAPTURE_INTERVAL,
             "notice":"Periodic screenshots of the company work desktop, stored for up to 7 days. Sensitive data may appear; contact HR for policy and access details."}
@@ -176,13 +176,18 @@ def view_screenshot(screenshot_id:int,user:Employee=Depends(current_user),
                     db:Session=Depends(db_session)):
     require_hr(user)
     row=db.get(ActivityScreenshot,screenshot_id)
-    if not row or row.expires_at.replace(tzinfo=timezone.utc) <=utcnow():
+    expires=row.expires_at.replace(tzinfo=timezone.utc) if row and row.expires_at.tzinfo is None else (row.expires_at.astimezone(timezone.utc) if row else utcnow())
+    if not row or expires<=utcnow():
         raise HTTPException(404,"Screenshot expired or not found.")
     path=UPLOAD_DIR/"activity-screenshots"/Path(row.storage_key).name
     try:
         payload=cipher().decrypt(path.read_bytes())
     except (FileNotFoundError,InvalidToken):
         raise HTTPException(404,"Screenshot unavailable.")
+    # Preserve a server-side audit trail for every HR access to sensitive images.
+    from .people_operations import audit
+    audit(db,user,"activity_screenshot",row.id,"viewed",f"Device {row.device_id}")
+    db.commit()
     # No publicly addressable image path and no cache.
     return Response(payload,media_type="image/jpeg",headers={
         "Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"})
