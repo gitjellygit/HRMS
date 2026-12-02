@@ -590,6 +590,21 @@ func sendScreenshot() {
    }
   }
  }
+ // Diagnostic status only: never log screenshots, device tokens or response bodies.
+ if err!=nil {
+  switch {
+  case strings.HasPrefix(err.Error(),"Screenshot upload HTTP "):
+   connectionLog(err.Error())
+  case strings.Contains(err.Error(),"Screenshot exceeds configured upload limit"):
+   connectionLog("Screenshot exceeds 1 MiB limit")
+  case strings.Contains(err.Error(),"Screen") || strings.Contains(err.Error(),"screen") ||
+       strings.Contains(err.Error(),"capture") || strings.Contains(err.Error(),"pixel") ||
+       strings.Contains(err.Error(),"bitmap"):
+   connectionLog("Screenshot capture failed: "+err.Error())
+  default:
+   connectionLog("Screenshot network or encoding failure; inspect API access logs")
+  }
+ }
  select{case screenshotUploadResult<-err:default:}
 }
 
