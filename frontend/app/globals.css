@@ -1640,3 +1640,21 @@ input[type="file"]:focus-visible{outline:3px solid #7a8fe2;outline-offset:2px}
  background:#161a20;
 }
 .jg-monitoring-screenshot-grid figcaption { font-size:.78rem; margin-top:.25rem; opacity:.8; }
+
+/* HR-only screenshot history: one collapsible local calendar day at a time. */
+.jg-monitoring-screenshot-day {
+ margin-top:10px;
+ padding:10px 12px;
+ border:1px solid var(--jg-control-border,#e0e7f0);
+ border-radius:10px;
+ background:var(--jg-menu-bg,#fff);
+}
+.jg-monitoring-screenshot-day > button {
+ display:inline-flex;
+ align-items:center;
+ gap:8px;
+ text-align:left;
+ max-width:100%;
+}
+.jg-monitoring-screenshot-day > div {padding:6px 3px 10px}
+.jg-monitoring-screenshot-day .jg-monitoring-screenshot-grid {margin-bottom:12px}
