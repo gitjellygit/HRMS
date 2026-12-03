@@ -69,7 +69,7 @@ if (!$SignToolPath) {
     if ($latest) { $SignToolPath = $latest.FullName }
   }
 }
-if (!(Test-Path -LiteralPath $SignToolPath -PathType Leaf)) {
+if ([string]::IsNullOrWhiteSpace($SignToolPath) -or !(Test-Path -LiteralPath $SignToolPath -PathType Leaf)) {
   Fail "SignTool.exe not found. Install Windows SDK Signing Tools or pass -SignToolPath."
 }
 
