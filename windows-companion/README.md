@@ -1,5 +1,7 @@
 # JellyGit Activity Companion v0.8.3 (Windows pilot)
 
+**Internal employee distribution:** the Actions artifact is unsigned and may be blocked by Smart App Control. See [SIGNING.md](SIGNING.md) for CA certificate issuance, signed release preparation, verification, and private employee distribution. Do not disable endpoint security to run the unsigned build.
+
 This portable Windows tray executable is built from the user's v0.5 Go source and adapted for **automatic pending device registration**, without manually creating a configuration file.
 
 Build on a workstation with Go:
