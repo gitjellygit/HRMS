@@ -1,6 +1,7 @@
 "use client";
 import {useCallback,useEffect,useMemo,useState} from "react";
 import {Activity,RefreshCw,Monitor,Clock3,Search,ShieldCheck} from "lucide-react";
+import ScreenshotDayGallery from "./ScreenshotDayGallery";
 
 type Device={
  id:number;employee_id:number|null;employee_name:string;device_label:string;
@@ -17,8 +18,6 @@ export default function DeviceMonitoringDashboard({api}:{api:string}){
  const [updated,setUpdated]=useState<Date|null>(null);
  const [loading,setLoading]=useState(false);
  const [error,setError]=useState("");
- const [shots,setShots]=useState<{id:number;captured_at:string;href:string}[]>([]);
- const [shotsLoading,setShotsLoading]=useState(false);
  const [policySaving,setPolicySaving]=useState(false);
  const [shotError,setShotError]=useState("");
  const refresh=useCallback(async (signal?:AbortSignal)=>{
@@ -41,30 +40,6 @@ export default function DeviceMonitoringDashboard({api}:{api:string}){
   document.addEventListener("visibilitychange",onVisible);
   return()=>{controller.abort();window.clearInterval(id);document.removeEventListener("visibilitychange",onVisible)};
  },[refresh]);
- useEffect(()=>{
-  if(selected===null){setShots([]);setShotError("");return}
-  const controller=new AbortController();
-  const urls:string[]=[];
-  (async()=>{
-   setShotsLoading(true);setShotError("");setShots([]);
-   try{
-    const response=await fetch(api+"/activity-agent/screenshots?device_id="+selected+"&limit=12",
-      {credentials:"include",cache:"no-store",signal:controller.signal});
-    if(!response.ok)throw new Error("Could not load screenshots. Verify HR permissions.");
-    const items:{id:number;captured_at:string}[]=await response.json();
-    const images=await Promise.all(items.map(async item=>{
-      const r=await fetch(api+"/activity-agent/screenshots/"+item.id+"/image",
-        {credentials:"include",cache:"no-store",signal:controller.signal});
-      if(!r.ok)throw new Error("Some screenshots could not be loaded.");
-      const href=URL.createObjectURL(await r.blob());urls.push(href);
-      return {...item,href};
-    }));
-    if(!controller.signal.aborted)setShots(images);
-   }catch(e){if(!controller.signal.aborted)setShotError((e as Error).message)}
-   finally{if(!controller.signal.aborted)setShotsLoading(false)}
-  })();
-  return ()=>{controller.abort();urls.forEach(url=>URL.revokeObjectURL(url))};
- },[api,selected]);
  const toggleScreenshots=async (device:Device)=>{
   setPolicySaving(true);setShotError("");
   try{
@@ -121,15 +96,7 @@ export default function DeviceMonitoringDashboard({api}:{api:string}){
     </button>
     <span>{!detail.screenshots_available?"Screenshot storage is disabled on the server; configure the encryption key and enable the feature first.":detail.screenshots_enabled?(detail.screenshots_acknowledged?"Employee acknowledged screenshot policy":"Waiting for employee acknowledgement"):"Screenshot capture not requested"}</span>
    </div>
-   <div className="jg-monitoring-screenshot-gallery">
-    <h4>Recent screenshots</h4>
-    {shotsLoading&&<p>Loading protected screenshots…</p>}
-    {shotError&&<p className="time-form-error" role="alert">{shotError}</p>}
-    {!shotsLoading&&!shotError&&!shots.length&&<p>No screenshots are available for this device.</p>}
-    <div className="jg-monitoring-screenshot-grid">
-     {shots.map(item=><figure key={item.id}><img src={item.href} alt={"Work-device screenshot "+new Date(item.captured_at).toLocaleString()} loading="lazy"/><figcaption>{new Date(item.captured_at).toLocaleString()}</figcaption></figure>)}
-    </div>
-   </div>
+   <ScreenshotDayGallery key={detail.id} api={api} deviceId={detail.id}/>
    <p className="jg-monitoring-disclosure"><ShieldCheck size={15}/> The agent reports aggregate application activity. Optional employee-acknowledged work screenshots are retained for up to 7 days. It does not report keystrokes, browser URLs or live screen video.</p>
   </section>}
  </section>;

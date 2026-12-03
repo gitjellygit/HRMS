@@ -15,11 +15,11 @@ type Area="offers"|"onboarding"|"announcements"|"helpdesk"|"exit"|"analytics"|"m
 const areas:[Area,string][]=[["offers","Offer letters"],["onboarding","Onboarding"],["announcements","Announcements"],["helpdesk","Helpdesk"],["exit","Exit management"],
  ["monitoring","Monitoring"],["analytics","Analytics"],["notifications","Notifications"],["audit","Audit & security"],["assets","Assets & clearances"]];
 const today=()=>new Date().toISOString().slice(0,10);
-export default function PeopleOpsWorkspace({api,user,initialTab="announcements",onTabChange}:{api:string;user:{id:number;name:string;role:string};initialTab?:string;onTabChange?:(tab:string)=>void}){
+export default function PeopleOpsWorkspace({api,user,initialTab="offers",onTabChange}:{api:string;user:{id:number;name:string;role:string};initialTab?:string;onTabChange?:(tab:string)=>void}){
  const hr=["super_admin","admin","hr"].includes(user.role);
- const [tab,setTab]=useState<Area>("announcements");
+ const [tab,setTab]=useState<Area>("offers");
  useEffect(()=>{
-  const matched=areas.find(([key])=>key===initialTab)?.[0]||"announcements";
+  const matched=areas.find(([key])=>key===initialTab)?.[0]||"offers";
   if(["analytics","monitoring","notifications","audit"].includes(matched)&&!hr)return;
   setTab(matched);
  },[initialTab,hr]);

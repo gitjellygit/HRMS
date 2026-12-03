@@ -62,7 +62,7 @@ export default function Home() {
   });
   const [peopleDestination,setPeopleDestination]=useState(()=>{
     if(typeof window==="undefined")return "announcements";
-    return window.sessionStorage.getItem("jellygit-hrms-people-tab")||"announcements";
+    return window.sessionStorage.getItem("jellygit-hrms-people-tab")||"offers";
   });
   useEffect(()=>{window.sessionStorage.setItem("jellygit-hrms-section",section)},[section]);
   useEffect(()=>{window.sessionStorage.setItem("jellygit-hrms-people-tab",peopleDestination)},[peopleDestination]);
@@ -174,7 +174,7 @@ export default function Home() {
   },[user]);
   useEffect(()=>{if(user&&!user.must_change_password&&!visible.some(item=>item.id===section)&&section!=="employee-record")setSection("dashboard")},[user,section]);
   useEffect(()=>{if(user&&!user.must_change_password&&!["organization","orgchart","profile","approvals","bulk","employee-record","hrdesk","leaves","projects","policies","performance","payroll","people","time","finance","governance","notifications"].includes(section))refresh(section);},[user,section]);
-  async function logout(){try{await request("/auth/logout","POST");}finally{setUser(null);setRows([]);setSelectedEmployeeId(null);setPeopleDestination("announcements");setSection("dashboard");}}
+  async function logout(){try{await request("/auth/logout","POST");}finally{setUser(null);setRows([]);setSelectedEmployeeId(null);setPeopleDestination("offers");setSection("dashboard");}}
   async function changePresence(status:string){
    try{await request("/me/presence","PUT",{status});}catch(e){setError((e as Error).message)}
   }
@@ -277,7 +277,7 @@ export default function Home() {
   if(!ready)return <div className="login-wrap">Loading workspace…</div>;
   if(!user)return <Login api={API} onLogin={u=>{setPasswordNotice("");setUser(u)}} initialNotice={passwordNotice}/>;
   if(user.must_change_password)return <ChangePassword api={API} required onComplete={completePasswordChange}/>;
-  return <div className="shell"><aside className="sidebar"><div className="brand">Jelly<span>Git</span> HRMS</div><nav className="menu">{visible.map(({id,label,Icon})=><button key={id} onClick={()=>{if(id==="people")setPeopleDestination("announcements");setSection(id);setForm(false);setError("")}} className={section===id?"active":""}><Icon size={18}/>{label}</button>)}</nav></aside><main className="content"><div className="top"><div><h1 className="title">{section==="employee-record"?"Employee master record":sections.find(s=>s.id===section)?.label}</h1><div className="muted">Your team, in one place</div></div><div className="hrms-header-actions"><NotificationCenter api={API} onNavigate={navigateNotification}/><div className="hrms-user-widget" ref={profileMenuRef}>
+  return <div className="shell"><aside className="sidebar"><div className="brand">Jelly<span>Git</span> HRMS</div><nav className="menu">{visible.map(({id,label,Icon})=><button key={id} onClick={()=>{if(id==="people")setPeopleDestination("offers");setSection(id);setForm(false);setError("")}} className={section===id?"active":""}><Icon size={18}/>{label}</button>)}</nav></aside><main className="content"><div className="top"><div><h1 className="title">{section==="employee-record"?"Employee master record":sections.find(s=>s.id===section)?.label}</h1><div className="muted">Your team, in one place</div></div><div className="hrms-header-actions"><NotificationCenter api={API} onNavigate={navigateNotification}/><div className="hrms-user-widget" ref={profileMenuRef}>
     <button type="button" className="hrms-profile-trigger" aria-label="Profile and appearance" aria-haspopup="menu" aria-expanded={profileMenu} onClick={()=>setProfileMenu(v=>!v)}>
       {hasPhoto?<img src={API+"/me/photo?v="+avatarVersion} alt="Profile"/>:<span>{user.name.trim().split(/\\s+/).map(x=>x[0]).slice(0,2).join("").toUpperCase()}</span>}
     </button>
