@@ -168,16 +168,56 @@ async def upload_screenshot(image:UploadFile=File(...),
         raise
     return {"id":row.id,"captured_at":row.captured_at,"expires_at":row.expires_at}
 
+@router.get("/screenshots/days")
+def screenshot_days(device_id:int,tz_offset_minutes:int=0,
+                    user:Employee=Depends(current_user),
+                    db:Session=Depends(db_session)):
+    """List retained screenshot dates and counts, without reading image bytes.
+
+    Offset is minutes east of UTC (supplied by the HR browser); dates are
+    grouped by the viewer's local calendar day. Images remain HR-only.
+    """
+    require_hr(user)
+    if tz_offset_minutes<-840 or tz_offset_minutes>840:
+        raise HTTPException(422,"Invalid timezone offset.")
+    cleanup_expired(db)
+    captured=db.scalars(select(ActivityScreenshot.captured_at).where(
+        ActivityScreenshot.device_id==device_id,
+        ActivityScreenshot.expires_at>utcnow()).order_by(
+        ActivityScreenshot.captured_at.desc())).all()
+    zone=timezone(timedelta(minutes=tz_offset_minutes))
+    counts={}
+    for timestamp in captured:
+        if timestamp.tzinfo is None:
+            timestamp=timestamp.replace(tzinfo=timezone.utc)
+        day=timestamp.astimezone(zone).date().isoformat()
+        counts[day]=counts.get(day,0)+1
+    return [{"date":day,"count":counts[day]} for day in sorted(counts,reverse=True)]
+
+
 @router.get("/screenshots")
-def list_screenshots(device_id:int,limit:int=30,user:Employee=Depends(current_user),
+def list_screenshots(device_id:int,limit:int=30,offset:int=0,
+                     start_at:datetime|None=None,end_at:datetime|None=None,
+                     user:Employee=Depends(current_user),
                      db:Session=Depends(db_session)):
     require_hr(user)
     if limit<1 or limit>100:raise HTTPException(422,"Limit must be 1 to 100.")
+    if offset<0 or offset>10000:raise HTTPException(422,"Invalid screenshot page.")
+    if (start_at and start_at.tzinfo is None) or (end_at and end_at.tzinfo is None):
+        raise HTTPException(422,"Date filters must include a timezone.")
+    if start_at and end_at and start_at>=end_at:
+        raise HTTPException(422,"Invalid date range.")
     cleanup_expired(db)
-    records=db.scalars(select(ActivityScreenshot).where(
+    query=select(ActivityScreenshot).where(
         ActivityScreenshot.device_id==device_id,
-        ActivityScreenshot.expires_at>utcnow()).order_by(
-        ActivityScreenshot.captured_at.desc()).limit(limit)).all()
+        ActivityScreenshot.expires_at>utcnow())
+    if start_at:
+        query=query.where(ActivityScreenshot.captured_at>=start_at)
+    if end_at:
+        query=query.where(ActivityScreenshot.captured_at<end_at)
+    records=db.scalars(query.order_by(
+        ActivityScreenshot.captured_at.desc(),ActivityScreenshot.id.desc())
+        .offset(offset).limit(limit)).all()
     return [{"id":r.id,"device_id":r.device_id,"employee_id":r.employee_id,
              "captured_at":r.captured_at,"expires_at":r.expires_at} for r in records]
 
